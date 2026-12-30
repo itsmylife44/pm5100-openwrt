@@ -1,22 +1,22 @@
-"""Installa OpenWrt sullo Zyxel PM5100 / PMG5100-T1 col solo cavo di rete, SENZA UART.
+"""Install OpenWrt on the Zyxel PM5100 / PMG5100-T1 over Ethernet, WITHOUT a UART.
 
-Uso (Windows):  doppio clic su installa.bat   oppure   python installa_openwrt.py
+Usage (Windows):  double-click install.bat   or   python install_openwrt.py
 
-Solo controllo, non installa mai:  doppio clic su controlla.bat
+Check only, never installs:  double-click check.bat
 
-Usa il Multiboot del bootloader Zyxel (formato zycast, bmork/zyxel-hacks).
-Non serve nessuna libreria oltre a Python.
+It uses the Multiboot feature of the Zyxel bootloader (zycast format,
+bmork/zyxel-hacks). Python is the only requirement.
 
-PROTEZIONE DEL FIRMWARE ORIGINALE
-Il bootloader scrive sempre nello slot NON attivo: con OpenWrt gia' attivo
-finirebbe sopra il firmware Zyxel. Percio':
-1. si invia solo il primo pezzo; il bootloader risponde con la versione che sta
-   nello slot attivo. Se non e' Zyxel, o se non risponde, ci si ferma;
-2. quel primo pezzo non viene mai rimandato col resto del file. Se l'apparecchio
-   si riavvia, il file resta incompleto e il bootloader non puo' scriverlo;
-3. gira una sola copia del programma alla volta: una seconda, ferma al punto 1,
-   rimanderebbe il primo pezzo mentre la prima sta installando.
-Non togliere questi controlli.
+HOW THE ORIGINAL FIRMWARE IS PROTECTED
+The bootloader always writes to the slot that is NOT active. With OpenWrt already
+active it would overwrite the Zyxel firmware. So:
+1. only the first piece is sent, and the bootloader answers with the version in
+   the active slot. If that is not Zyxel, or there is no answer, we stop;
+2. that first piece is never sent again with the rest of the file. If the device
+   restarts, the file stays incomplete and the bootloader cannot write it;
+3. only one copy of this program can run at a time: a second one waiting at
+   point 1 would send the first piece again while the first copy is installing.
+Do not remove these checks.
 """
 import ctypes
 import hashlib
@@ -34,43 +34,43 @@ import traceback
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.1"
-SAVED = os.path.join(HERE, "rete-da-ripristinare.json")
-LOG = os.path.join(HERE, "installa.log")
+VERSION = "dev"        # filled in by build/package.py
+SAVED = os.path.join(HERE, "network-to-restore.json")
+LOG = os.path.join(HERE, "install.log")
 IMAGE = "pm5100-openwrt-zyxel.bin"
-SHA256 = "0da5e5d244f17d3aef9f362f767357fe55d488f28126578824235ff008138fd9"
+SHA256 = ""            # filled in by build/package.py
 MODEL = bytes.fromhex("04050f04")
 GROUP, PORT = "225.0.0.0", 5631
 STATUS_GROUP, STATUS_PORT = "225.0.0.1", 5632
 CHUNK, RAS = 1024, 0x04
-STOCK = re.compile(r"V5\.\d+\(ACOB\.\d+\)")     # firmware Zyxel di questo modello
+STOCK = re.compile(r"V5\.\d+\(ACOB\.\d+\)")     # Zyxel firmware for this model
 PRODUCT = re.compile(r"PMG?5100")
-PAUSE = 0.002       # secondi tra due pacchetti
-OFF_TIME = 180      # attesa che venga tolta corrente
-ASK_TIME = 120      # attesa della risposta del bootloader
-SEND_TIME = 780     # il bootloader rinuncia da solo dopo 720 secondi
-READ_AFTER = 4      # secondi di registrazione prima di rileggere la risposta
-READ_FIRST = 35     # durante l'invio: prima lettura (il file ci mette circa 20 secondi)
-READ_EVERY = 20     # durante l'invio: letture successive
-BOOT_TIME = 240     # attesa del primo avvio di OpenWrt
+PAUSE = 0.002       # seconds between two packets
+OFF_TIME = 180      # wait for the power to be removed
+ASK_TIME = 120      # wait for the bootloader to answer
+SEND_TIME = 780     # the bootloader gives up by itself after 720 seconds
+READ_AFTER = 4      # seconds of capture before reading the answer again
+READ_FIRST = 35     # while sending: first read (the file takes about 20 seconds)
+READ_EVERY = 20     # while sending: later reads
+BOOT_TIME = 240     # wait for the first OpenWrt boot
 ROUTER = "192.168.1.1"
-RULE = "Installer OpenWrt PM5100 (temporanea)"
+RULE = "PM5100 OpenWrt installer (temporary)"
 
 
-CHECK_ONLY = "controlla" in sys.argv[1:]    # si ferma sempre prima di inviare il file
-RELAUNCHED = 10     # codice di uscita: il programma continua in un'altra finestra
-writing = False     # True mentre il file viene inviato: togliere corrente e' pericoloso
+CHECK_ONLY = "check" in sys.argv[1:]        # always stops before sending the file
+RELAUNCHED = 10     # exit code: the program continues in another window
+writing = False     # True while the file is being sent: removing power is dangerous
 
 
 class Stop(Exception):
-    """Ci si ferma con una spiegazione per chi usa il programma."""
+    """Stop, with an explanation for the user."""
 
 
 def log(text):
-    """Diario per chi chiede aiuto. Se non si puo' scrivere, pazienza."""
+    """Log for people who ask for help. A write failure is not fatal."""
     try:
         with open(LOG, "a", encoding="utf-8") as f:
-            # la cartella dell'utente contiene il suo nome: nel diario non serve
+            # the home folder contains the user's name: keep it out of the log
             for line in str(text).replace(os.path.expanduser("~"), "~").splitlines():
                 f.write(time.strftime("%Y-%m-%d %H:%M:%S  ") + line + "\n")
     except OSError:
@@ -81,7 +81,7 @@ def say(text=""):
     log(text)
     try:
         print(text, flush=True)
-    except UnicodeEncodeError:              # nomi di schede che la finestra non sa scrivere
+    except UnicodeEncodeError:              # adapter names this console cannot print
         print(str(text).encode("ascii", "replace").decode(), flush=True)
 
 
@@ -89,7 +89,7 @@ def ask(text):
     try:
         answer = input(text).strip()
     except EOFError:
-        raise Stop("Non posso leggere la tastiera: avvia il programma con installa.bat.") from None
+        raise Stop("Cannot read the keyboard: start the program with install.bat.") from None
     log(text.strip() + " " + answer)
     return answer
 
@@ -103,21 +103,21 @@ def crc(data):
 
 
 def check_image(data):
-    """Gli stessi controlli del bootloader, prima di toccare l'apparecchio."""
+    """The bootloader's own checks, before touching the device."""
     if len(data) < 4096 or data[:4] != b"HDR2":
-        return "non e' un file nel formato Zyxel"
+        return "not a Zyxel format file"
     size, total, body = struct.unpack_from("<III", data, 4)
     head = data[:368] + bytes(4)
     if size != 372 or total != len(data) or total > 0x2000000:
-        return "dimensioni sbagliate"
+        return "wrong size"
     if body != crc(data[372:]) or struct.unpack_from("<I", data, 368)[0] != crc(head):
-        return "file rovinato (checksum)"
+        return "damaged file (checksum)"
     if data[0x118:0x11c] != MODEL:
-        return "file per un altro modello"
+        return "file for another model"
     if data[372:376] != b"\xd0\x0d\xfe\xed":
-        return "manca il contenitore FIT"
+        return "the FIT container is missing"
     if any(name + b"\0" not in data for name in (b"fdt@1", b"kernel@1", b"filesystem@1")):
-        return "mancano le parti che U-Boot cerca"
+        return "parts that U-Boot looks for are missing"
     return None
 
 
@@ -133,7 +133,7 @@ def packets(data, kind=RAS):
 
 
 def parse_status(packet):
-    """Messaggio del bootloader: esito (0 errore, 1 in corso, 2 riuscito) e versione."""
+    """Bootloader message: result (0 error, 1 in progress, 2 success) and version."""
     if len(packet) != 128 or packet[:4] != b"zyx\0":
         return None
 
@@ -143,24 +143,24 @@ def parse_status(packet):
 
 
 def refuse(status):
-    """Motivo per NON installare, o None se nello slot attivo c'e' il firmware Zyxel."""
+    """Why NOT to install, or None if the active slot holds the Zyxel firmware."""
     if status["code"] != 1:
-        return "Il bootloader ha segnalato un errore."
+        return "The bootloader reported an error."
     if not PRODUCT.match(status["product"]):
-        return "Questo apparecchio non e' un PM5100 (%s)." % (status["product"] or "senza nome")
+        return "This device is not a PM5100 (%s)." % (status["product"] or "no name")
     if status["version"].startswith("OpenWrt"):
-        return ("OpenWrt e' GIA' installato. Rifare l'installazione cancellerebbe il "
-                "firmware Zyxel originale.")
+        return ("OpenWrt is ALREADY installed. Installing it again would erase the "
+                "original Zyxel firmware.")
     if not STOCK.match(status["version"]):
-        return "Non riconosco il firmware attivo (%s)." % (status["version"] or "vuoto")
+        return "The active firmware is not one this program knows (%s)." % (status["version"] or "empty")
     return None
 
 
 class Sender(threading.Thread):
-    """Manda il file in cerchio finche' non viene fermato.
+    """Sends the file in a loop until it is told to stop.
 
-    Quando il PM5100 si spegne, Windows toglie l'indirizzo alla scheda: in quel
-    caso riapre la rete e riprova, senza perdere i 5 secondi del bootloader.
+    When the PM5100 powers off, Windows removes the address from the adapter. It
+    then reopens the socket and retries, to stay inside the bootloader's 5 seconds.
     """
 
     def __init__(self, connect, pkts, pause=PAUSE):
@@ -203,7 +203,7 @@ def open_sender(ip):
 
 
 class Listener:
-    """Ascolta il bootloader. Riapre spesso, perche' la rete va e viene all'accensione."""
+    """Listens to the bootloader. Reopens often, because the link comes and goes at power-on."""
 
     def __init__(self, ip):
         self.ip, self.socks, self.last = ip, [], 0
@@ -236,7 +236,7 @@ class Listener:
 
 
 def status_from_text(text):
-    """Estrae i messaggi del bootloader dal testo esadecimale di pktmon."""
+    """Extracts the bootloader messages from the hex text written by pktmon."""
     found, frame = [], b""
     for line in text.splitlines() + ["\t0x0000:"]:
         m = re.match(r"\s*0x([0-9a-f]{4}):((?:\s+[0-9a-f]{2,4})*)\s*$", line)
@@ -254,11 +254,11 @@ def status_from_text(text):
 
 
 class Capture:
-    """Legge le risposte col monitor di pacchetti di Windows (pktmon).
+    """Reads the answers with the Windows packet monitor (pktmon).
 
-    Il bootloader risponde una volta sola, pochi millesimi di secondo dopo che il
-    cavo si collega: Windows non e' ancora pronto e scarta il messaggio prima che
-    arrivi al programma. pktmon lo vede perche' lavora sulla scheda di rete.
+    The bootloader answers once, a few milliseconds after the link comes up.
+    Windows is not ready yet and drops the message before it reaches this
+    program. pktmon sees it because it works at the network adapter.
     """
 
     def __init__(self):
@@ -280,7 +280,7 @@ class Capture:
             pktmon("filter", "remove")
 
     def take(self, again=True):
-        """Chiude la registrazione, ne apre subito un'altra e legge quella chiusa."""
+        """Closes the capture, starts a new one at once and reads the closed one."""
         if not self.on:
             return []
         etl, txt = self.etl, self.etl[:-3] + "txt"
@@ -297,7 +297,7 @@ class Capture:
         return status_from_text(raw.decode("utf-16" if utf16 else "utf-8", "replace"))
 
 
-# ---------------------------------------------------------------- rete del PC
+# ---------------------------------------------------------------- PC network
 
 def run(args):
     r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -313,13 +313,13 @@ def powershell(script):
         data = json.loads(out)
     except (OSError, ValueError) as e:
         log("powershell: %r" % e)
-        raise Stop("Windows non mi ha dato le informazioni sulla rete (PowerShell non risponde).\n"
-                   "Riavvia il PC e riprova.") from e
+        raise Stop("Windows did not return the network details (PowerShell is not answering).\n"
+                   "Restart the PC and try again.") from e
     return data if isinstance(data, list) else [data]
 
 
 def cards():
-    """Schede Ethernet fisiche (niente Wi-Fi, Bluetooth o schede virtuali)."""
+    """Physical Ethernet adapters (no Wi-Fi, Bluetooth or virtual adapters)."""
     return powershell(
         "Get-NetAdapter -Physical | Where-Object { $_.MediaType -eq '802.3' -and "
         "$_.InterfaceDescription -notmatch 'Bluetooth|Wi-Fi|Wireless' } | "
@@ -341,8 +341,8 @@ def read_config(index):
         "[pscustomobject]@{index=%d;dhcp=($i.Dhcp -eq 'Enabled');dad=[int]$i.DadTransmits;"
         "addr=$a;gw=$g} | ConvertTo-Json -Compress" % ((index,) * 4))
     if not got:
-        raise Stop("Non riesco a leggere le impostazioni della scheda di rete.\n"
-                   "Se usi macchine virtuali (Hyper-V), togli il ponte da questa scheda.")
+        raise Stop("Cannot read the settings of the network adapter.\n"
+                   "If you use virtual machines (Hyper-V), remove the bridge from this adapter.")
     return got[0]
 
 
@@ -362,7 +362,7 @@ def mask(prefix):
 
 
 def restore_commands(cfg):
-    """Comandi per rimettere la scheda com'era."""
+    """Commands that put the adapter back as it was."""
     name = "name=%d" % cfg["index"]
     out = [["interface", "ipv4", "set", "interface", "interface=%d" % cfg["index"],
             "dadtransmits=%d" % cfg["dad"], "store=active"]]
@@ -389,28 +389,28 @@ def restore_network():
             cfg = json.load(f)
         commands = restore_commands(cfg)
     except (ValueError, KeyError, TypeError) as e:
-        log("rete salvata illeggibile: %r" % e)
+        log("saved network settings unreadable: %r" % e)
         os.remove(SAVED)
-        say("ATTENZIONE: non riesco a leggere le vecchie impostazioni di rete del PC.\n"
-            "Se internet non va, metti la scheda Ethernet in automatico (DHCP).")
+        say("WARNING: cannot read the PC's old network settings.\n"
+            "If the internet does not work, set the Ethernet adapter to automatic (DHCP).")
         return
-    pktmon("stop")                      # solo se una prova si e' interrotta a meta'
+    pktmon("stop")                      # only matters if an earlier run was interrupted
     pktmon("filter", "remove")
     ok = [netsh(*c) for c in commands]
     if ok[1]:
         os.remove(SAVED)
-        say("Rete del PC rimessa com'era.")
+        say("PC network settings restored.")
     else:
-        say("ATTENZIONE: non sono riuscito a rimettere la rete del PC com'era.\n"
-            "Rilancia il programma, oppure metti la scheda Ethernet in automatico (DHCP).")
+        say("WARNING: could not restore the PC's network settings.\n"
+            "Run the program again, or set the Ethernet adapter to automatic (DHCP).")
 
 
 def save_config(cfg):
-    """Annota com'era la scheda, prima di cambiarla."""
+    """Records the adapter settings before changing them."""
     try:
         with open(SAVED, encoding="utf-8") as f:
             if json.load(f)["index"] == cfg["index"]:
-                return      # ripristino precedente non riuscito: quelle buone sono le vecchie
+                return      # an earlier restore failed: the old values are the good ones
     except (OSError, ValueError, KeyError, TypeError):
         pass
     with open(SAVED + ".tmp", "w", encoding="utf-8") as f:
@@ -419,27 +419,27 @@ def save_config(cfg):
 
 
 def prepare_network(index, used):
-    """Mette 192.168.1.x sulla scheda scelta. Ritorna l'indirizzo."""
+    """Sets 192.168.1.x on the chosen adapter. Returns the address."""
     ip = next(("192.168.1.%d" % n for n in range(33, 60) if "192.168.1.%d" % n not in used), None)
     if not ip:
-        raise Stop("Non trovo un indirizzo libero: spegni il Wi-Fi e le VPN, poi rilancia.")
+        raise Stop("No free address found: turn off Wi-Fi and any VPN, then run this again.")
     save_config(read_config(index))
-    # senza la verifica dei doppioni l'indirizzo e' subito pronto: il bootloader
-    # ascolta solo per 5 secondi
+    # without duplicate detection the address is ready at once: the bootloader
+    # listens for only 5 seconds
     netsh("interface", "ipv4", "set", "interface", "interface=%d" % index,
           "dadtransmits=0", "store=active")
     if not netsh("interface", "ipv4", "set", "address", "name=%d" % index, "source=static",
                  "address=" + ip, "mask=255.255.255.0"):
-        raise Stop("Windows non mi ha lasciato impostare l'indirizzo sulla scheda di rete.")
+        raise Stop("Windows did not allow setting the address on the network adapter.")
     netsh("advfirewall", "firewall", "delete", "rule", "name=" + RULE)
     if not netsh("advfirewall", "firewall", "add", "rule", "name=" + RULE, "dir=in",
                  "action=allow", "protocol=UDP", "localport=%d" % STATUS_PORT):
-        say("Nota: non ho potuto aprire la porta nel firewall. Se Windows chiede, consenti.")
+        say("Note: could not open the firewall port. If Windows asks, allow access.")
     return ip
 
 
 def link_up(index):
-    """True se il cavo e' collegato a un apparecchio acceso (MIB_IF_ROW2)."""
+    """True if the cable is connected to a powered device (MIB_IF_ROW2)."""
     row = ctypes.create_string_buffer(1352)
     struct.pack_into("<I", row, 8, index)
     if ctypes.windll.iphlpapi.GetIfEntry2(row):
@@ -447,10 +447,10 @@ def link_up(index):
     return struct.unpack_from("<I", row, 1164)[0] == 1
 
 
-# ------------------------------------------------------------- installazione
+# ------------------------------------------------------------- installation
 
 def wait_link(link, want, seconds):
-    """Aspetta che il collegamento vada giu' (o su) e ci resti per 1 secondo."""
+    """Waits for the link to go down (or up) and stay there for 1 second."""
     end, since = time.monotonic() + seconds, None
     while time.monotonic() < end:
         if bool(link()) == want:
@@ -464,13 +464,13 @@ def wait_link(link, want, seconds):
 
 
 def ask_active(listener, capture, link):
-    """Aspetta che il bootloader dica cosa c'e' nello slot attivo."""
+    """Waits for the bootloader to say what the active slot holds."""
     end, up = time.monotonic() + ASK_TIME, None
     while time.monotonic() < end:
         found = listener.poll()
         if link():
             up = up or time.monotonic()
-            # la risposta arriva subito dopo il collegamento: poi si rilegge ogni tanto
+            # the answer comes right after the link: after that, read again now and then
             if not found and time.monotonic() - max(up, capture.since) > READ_AFTER:
                 found = capture.take()
         else:
@@ -479,44 +479,44 @@ def ask_active(listener, capture, link):
             return found[0]
         time.sleep(0.005)
     raise Stop(
-        "Il PM5100 non ha risposto. Per sicurezza NON ho inviato il firmware:\n"
-        "non e' stato scritto nulla. Controlla che:\n"
-        "  - il cavo vada direttamente dal PC al PM5100, senza switch in mezzo;\n"
-        "  - tu abbia tolto la CORRENTE, non il cavo di rete;\n"
-        "  - antivirus o firewall non blocchino Python.\n"
-        "Poi togli e ridai corrente al PM5100 e rilancia.")
+        "The PM5100 did not answer. To be safe, the firmware was NOT sent\n"
+        "and nothing was written. Check that:\n"
+        "  - the cable goes straight from the PC to the PM5100, with no switch between;\n"
+        "  - you removed the POWER, not the network cable;\n"
+        "  - no antivirus or firewall is blocking Python.\n"
+        "Then power-cycle the PM5100 and run this again.")
 
 
 def install(connect, listener, capture, link, pkts):
     global writing
-    title("PASSO 4 - TOGLI CORRENTE AL PM5100")
-    say("Stacca l'alimentatore del PM5100. Lascia collegato il cavo di rete.\n"
-        "Aspetto... (me ne accorgo da solo)")
-    probe = Sender(connect, [pkts[0]], 0.02)    # solo il primo pezzo: non puo' scrivere
+    title("STEP 4 - UNPLUG THE PM5100")
+    say("Unplug the power supply of the PM5100. Leave the network cable connected.\n"
+        "Waiting... (this is detected automatically)")
+    probe = Sender(connect, [pkts[0]], 0.02)    # first piece only: it cannot write
     probe.start()
     try:
         if not wait_link(link, False, OFF_TIME):
-            raise Stop("Il PM5100 risulta ancora acceso. Non e' stato scritto nulla.")
-        title("PASSO 5 - RIDAI CORRENTE AL PM5100")
-        say("Aspetta 5 secondi, ricollega l'alimentatore UNA VOLTA SOLA e non toccare altro.\n"
-            "Aspetto il bootloader...")
+            raise Stop("The PM5100 still seems to be on. Nothing was written.")
+        title("STEP 5 - PLUG THE PM5100 BACK IN")
+        say("Wait 5 seconds, plug the power back in ONCE and touch nothing else.\n"
+            "Waiting for the bootloader...")
         status = ask_active(listener, capture, link)
     finally:
         probe.halt.set()
         probe.join(5)
-    say("Trovato: %s, firmware attivo: %s" % (status["product"], status["version"] or "?"))
+    say("Found: %s, active firmware: %s" % (status["product"], status["version"] or "?"))
     why = refuse(status)
     if why:
-        raise Stop(why + "\nMi fermo: NON e' stato scritto nulla.\n"
-                         "Per far ripartire il PM5100 togli e ridai corrente.")
+        raise Stop(why + "\nStopping: NOTHING was written.\n"
+                         "Power-cycle the PM5100 to start it again.")
     if CHECK_ONLY:
-        raise Stop("SOLO CONTROLLO: qui l'installazione sarebbe permessa.\n"
-                   "Mi fermo comunque: NON e' stato scritto nulla.\n"
-                   "Per far ripartire il PM5100 togli e ridai corrente.")
-    title("PASSO 6 - INSTALLAZIONE IN CORSO: NON TOGLIERE CORRENTE")
-    say("Non staccare il cavo e non chiudere questa finestra. Possono volerci alcuni minuti.")
+        raise Stop("CHECK ONLY: the installation would be allowed here.\n"
+                   "Stopping anyway: NOTHING was written.\n"
+                   "Power-cycle the PM5100 to start it again.")
+    title("STEP 6 - INSTALLING: DO NOT REMOVE POWER")
+    say("Do not unplug the cable or close this window. This can take a few minutes.")
     writing = True
-    sender = Sender(connect, pkts[1:])          # mai il primo pezzo: vedi in cima
+    sender = Sender(connect, pkts[1:])          # never the first piece: see the top of this file
     sender.start()
     start = shown = time.monotonic()
     read = start + READ_FIRST
@@ -528,22 +528,22 @@ def install(connect, listener, capture, link, pkts):
                 read = time.monotonic() + READ_EVERY
             if 2 in codes:
                 writing = False
-                say("SCRITTURA RIUSCITA.")
+                say("WRITTEN SUCCESSFULLY.")
                 return
             if 0 in codes:
                 writing = False
-                raise Stop("Il PM5100 ha rifiutato il file o non e' riuscito a scriverlo.\n"
-                           "Il firmware Zyxel e' rimasto attivo: togli e ridai corrente.")
+                raise Stop("The PM5100 refused the file or could not write it.\n"
+                           "The Zyxel firmware is still active: power-cycle the device.")
             if time.monotonic() - shown >= 15:
                 shown = time.monotonic()
-                say("  ...in corso da %d secondi, lascia tutto collegato" % (shown - start))
+                say("  ...running for %d seconds, leave everything connected" % (shown - start))
             time.sleep(0.01)
     finally:
         sender.halt.set()
         sender.join(5)
-    raise Stop("Non ho ricevuto l'esito. Il bootloader a questo punto ha finito o ha rinunciato:\n"
-               "aspetta ancora 5 minuti, poi togli e ridai corrente e apri http://%s\n"
-               "Se non si apre OpenWrt puoi rilanciare: il programma ricontrolla prima di scrivere."
+    raise Stop("No result was received. By now the bootloader has finished or given up:\n"
+               "wait 5 more minutes, then power-cycle the device and open http://%s\n"
+               "If OpenWrt does not open you can run this again: it checks before writing."
                % ROUTER)
 
 
@@ -563,90 +563,90 @@ def openwrt_answers(ip):
 
 
 def first_boot(link, answers):
-    title("PASSO 7 - RIAVVIA IL PM5100")
-    say("Stacca l'alimentatore del PM5100. Aspetto...")
+    title("STEP 7 - RESTART THE PM5100")
+    say("Unplug the power supply of the PM5100. Waiting...")
     if not wait_link(link, False, OFF_TIME):
-        raise Stop("OpenWrt e' installato, ma il PM5100 non e' stato spento:\n"
-                   "togli e ridai corrente, aspetta 2 minuti e apri http://%s" % ROUTER)
-    say("Ora ricollegalo. Aspetto l'avvio di OpenWrt (1-2 minuti)...")
+        raise Stop("OpenWrt is installed, but the PM5100 was not powered off:\n"
+                   "power-cycle it, wait 2 minutes and open http://%s" % ROUTER)
+    say("Now plug it back in. Waiting for OpenWrt to start (1-2 minutes)...")
     end = time.monotonic() + BOOT_TIME
     while time.monotonic() < end:
         if answers():
             return
         time.sleep(1)
-    raise Stop("OpenWrt e' stato scritto ma la pagina non risponde ancora.\n"
-               "Aspetta 2 minuti e prova ad aprire http://%s" % ROUTER)
+    raise Stop("OpenWrt was written, but its page does not answer yet.\n"
+               "Wait 2 minutes and try opening http://%s" % ROUTER)
 
 
 def choose_card(found):
     if not found:
-        raise Stop("Questo PC non ha una porta Ethernet utilizzabile.\n"
-                   "Serve una porta di rete o un adattatore USB-Ethernet: il Wi-Fi non va bene.")
+        raise Stop("This PC has no usable Ethernet port.\n"
+                   "You need a network port or a USB-Ethernet adapter: Wi-Fi does not work.")
     if len(found) == 1:
         return found[0]
-    say("Quale porta e' collegata al PM5100?")
+    say("Which port is connected to the PM5100?")
     for n, c in enumerate(found, 1):
         say("  %d) %s - %s [%s]" % (n, c["Name"], c["InterfaceDescription"],
-                                    "collegata" if c["Status"] == "Up" else "scollegata"))
+                                    "connected" if c["Status"] == "Up" else "not connected"))
     while True:
-        a = ask("Scrivi il numero e premi Invio: ")
+        a = ask("Type the number and press Enter: ")
         if a.isdigit() and 1 <= int(a) <= len(found):
             return found[int(a) - 1]
 
 
 INTRO = """
-COSA FA
-- Installa OpenWrt nello slot libero. Il firmware Zyxel resta nell'altro slot.
-- Se OpenWrt e' gia' installato si ferma senza scrivere niente.
+WHAT IT DOES
+- Installs OpenWrt in the free slot. The Zyxel firmware stays in the other slot.
+- If OpenWrt is already installed, it stops without writing anything.
 
-DA SAPERE PRIMA
-- E' SPERIMENTALE: lo fai a tuo rischio.
-- Le IMPOSTAZIONI Zyxel (configurazione, password cambiate) vengono cancellate.
-- Per tornare al firmware Zyxel al momento serve la UART.
-- Dopo l'installazione l'ONT non si collega da solo alla fibra: i dati del tuo
-  vecchio ONT si mettono nella pagina web, in Rete -> Fibra.
-- Se dimentichi la password di OpenWrt o cambi male l'IP, per ora serve la UART."""
+BEFORE YOU START
+- This is EXPERIMENTAL: you do it at your own risk.
+- The Zyxel SETTINGS (configuration, changed passwords) are erased.
+- Going back to the Zyxel firmware needs a UART for now.
+- After the installation the ONT does not connect to the fiber by itself: enter
+  the details of your old ONT in the web page, under Network -> Fiber.
+- If you forget the OpenWrt password or set a wrong IP, you need a UART for now."""
 
 INTRO_CHECK = """
-Chiede al PM5100 quale firmware sta usando e ti dice se si puo' installare.
-NON installa niente. Dovrai togliere e ridare corrente al PM5100."""
+Asks the PM5100 which firmware it is running and tells you if you can install.
+It does NOT install anything. You will have to power-cycle the PM5100."""
 
 CHANGES = """
-COSA CAMBIA SUL PC (alla fine rimette tutto com'era)
-- Imposta un indirizzo IP sulla porta Ethernet.
-- Apre nel firewall la porta UDP %d, per sentire la risposta del PM5100.
-- Registra i pacchetti di quella sola porta col monitor di Windows (pktmon).""" % STATUS_PORT
+WHAT CHANGES ON THE PC (everything is put back at the end)
+- Sets an IP address on the Ethernet port.
+- Opens UDP port %d in the firewall, to hear the answer of the PM5100.
+- Captures the packets of that port only, with the Windows monitor (pktmon).""" % STATUS_PORT
 
 
 def steps(pkts):
-    title("SOLO CONTROLLO: NON INSTALLA NIENTE" if CHECK_ONLY else
-          "INSTALLAZIONE DI OPENWRT SU ZYXEL PM5100 / PMG5100-T1")
+    title("CHECK ONLY: INSTALLS NOTHING" if CHECK_ONLY else
+          "INSTALLING OPENWRT ON THE ZYXEL PM5100 / PMG5100-T1")
     say((INTRO_CHECK if CHECK_ONLY else INTRO) + "\n" + CHANGES)
-    word = "CONTROLLA" if CHECK_ONLY else "INSTALLA"
-    if ask("\nPer continuare scrivi %s e premi Invio: " % word).upper() != word:
-        raise Stop("Annullato. Non e' stato cambiato nulla.")
+    word = "CHECK" if CHECK_ONLY else "INSTALL"
+    if ask("\nTo continue, type %s and press Enter: " % word).upper() != word:
+        raise Stop("Cancelled. Nothing was changed.")
 
-    title("PASSO 1 - STACCA LA FIBRA")
-    ask("Togli il cavo della fibra dal PM5100, poi premi Invio: ")
-    title("PASSO 2 - COLLEGA IL CAVO DI RETE")
-    say("Collega il cavo DIRETTAMENTE dalla porta Ethernet del PC al PM5100.\n"
-        "Non passare da router, modem o switch. Accendi il PM5100.")
-    ask("Aspetta 1 minuto, poi premi Invio: ")
+    title("STEP 1 - UNPLUG THE FIBER")
+    ask("Remove the fiber cable from the PM5100, then press Enter: ")
+    title("STEP 2 - CONNECT THE NETWORK CABLE")
+    say("Run the cable DIRECTLY from the PC's Ethernet port to the PM5100.\n"
+        "No router, modem or switch in between. Turn the PM5100 on.")
+    ask("Wait 1 minute, then press Enter: ")
     card = choose_card(cards())
     index = card["ifIndex"]
     if not wait_link(lambda: link_up(index), True, 30):
-        raise Stop("La porta '%s' risulta scollegata: controlla il cavo e che il PM5100 "
-                   "sia acceso." % card["Name"])
+        raise Stop("Port '%s' has no link: check the cable and that the PM5100 "
+                   "is on." % card["Name"])
 
-    title("PASSO 3 - IMPOSTO L'INDIRIZZO IP DEL PC")
+    title("STEP 3 - SETTING THE PC'S IP ADDRESS")
     here = addresses()
     ip = prepare_network(index, {a["IPAddress"] for a in here if a["ifIndex"] != index})
-    say("Porta '%s': indirizzo %s impostato. Non devi fare niente." % (card["Name"], ip))
+    say("Port '%s': address %s set. You do not need to do anything." % (card["Name"], ip))
     same = any(a["IPAddress"].startswith("192.168.1.") and a["ifIndex"] != index for a in here)
 
     capture = Capture()
     if not capture.start():
-        say("Nota: il monitor di pacchetti di Windows non parte; provo lo stesso.")
+        say("Note: the Windows packet monitor did not start; trying anyway.")
     try:
         install(lambda: open_sender(ip), Listener(ip), capture, lambda: link_up(index), pkts)
     finally:
@@ -654,19 +654,19 @@ def steps(pkts):
     first_boot(lambda: link_up(index), lambda: openwrt_answers(ip))
     with open(SAVED, encoding="utf-8") as f:
         fixed = not json.load(f)["dhcp"]
-    title("FATTO: OPENWRT E' INSTALLATO")
+    title("DONE: OPENWRT IS INSTALLED")
     say("""
-1. Lascia il cavo collegato dal PC al PM5100 e aspetta 20 secondi.%s
-2. Apri nel browser:  http://%s
-3. Utente: root     Password: vuota (premi solo Accedi)%s
+1. Leave the cable connected from the PC to the PM5100 and wait 20 seconds.%s
+2. Open this address in the browser:  http://%s
+3. User: root     Password: empty (just press Log in)%s
 
-4. Metti subito una password: Sistema -> Amministrazione. Annotala, perche' se
-   la dimentichi serve la UART.
-5. Metti i dati del tuo vecchio ONT in Rete -> Fibra. I passaggi per
-   collegarlo alla fibra sono in LEGGIMI.md.
-""" % ("\n   Spegni il Wi-Fi del PC: la tua rete di casa usa gli stessi indirizzi." if same else "",
+4. Set a password now: System -> Administration. Write it down, because if you
+   forget it you need a UART.
+5. Enter the details of your old ONT in Network -> Fiber. README.md explains how
+   to connect the fiber.
+""" % ("\n   Turn off the PC's Wi-Fi: your home network uses the same addresses." if same else "",
        ROUTER,
-       "\n   La tua scheda usa un IP fisso: per aprire la pagina mettila in automatico (DHCP)."
+       "\n   Your adapter has a fixed IP: set it to automatic (DHCP) to open the page."
        if fixed else ""))
 
 
@@ -678,7 +678,7 @@ def is_admin():
 
 
 def only_copy():
-    """False se il programma e' gia' aperto. Il blocco cade da solo alla chiusura."""
+    """False if the program is already open. The lock goes away when it exits."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p
     handle = kernel.CreateMutexW(None, False, "Global\\pm5100-openwrt-installer")
@@ -686,78 +686,78 @@ def only_copy():
 
 
 def load_image():
-    """Controlla i file prima di chiedere qualsiasi cosa all'utente."""
+    """Checks the files before asking the user anything."""
     try:
         with open(os.path.join(HERE, IMAGE), "rb") as f:
             data = f.read()
     except FileNotFoundError:
-        raise Stop("Manca il file %s.\nEstrai tutto lo ZIP in una cartella e riprova da li'."
+        raise Stop("The file %s is missing.\nDownload the ZIP from the Releases page, extract all of it and try again."
                    % IMAGE) from None
     if hashlib.sha256(data).hexdigest() != SHA256:
-        raise Stop("Il file %s e' rovinato o e' di un'altra versione: riscarica lo ZIP." % IMAGE)
+        raise Stop("The file %s is damaged or from another version: download the ZIP again." % IMAGE)
     err = check_image(data)
     if err:
-        raise Stop("File non valido: " + err)
+        raise Stop("Invalid file: " + err)
     return data
 
 
 def check_folder():
-    """Le impostazioni di rete si salvano qui: senza, non si potrebbero rimettere."""
+    """The network settings are saved here: without them they could not be restored."""
     try:
         with tempfile.TemporaryFile(dir=HERE) as f:
             f.write(b"ok")
     except OSError as e:
-        raise Stop("Non posso scrivere in questa cartella:\n  %s\n"
-                   "Sposta la cartella sul Desktop e riprova." % HERE) from e
+        raise Stop("Cannot write to this folder:\n  %s\n"
+                   "Move the folder to the Desktop and try again." % HERE) from e
 
 
 def warn_power():
     if writing:
-        say("\nL'INSTALLAZIONE ERA IN CORSO: NON togliere corrente al PM5100 per 15 minuti.\n"
-            "Poi togli e ridai corrente e apri http://%s. Se non si apre OpenWrt, rilancia:\n"
-            "il programma ricontrolla tutto prima di scrivere." % ROUTER)
+        say("\nTHE INSTALLATION WAS RUNNING: do NOT remove power from the PM5100 for 15 minutes.\n"
+            "Then power-cycle it and open http://%s. If OpenWrt does not open, run this again:\n"
+            "it checks everything before writing." % ROUTER)
     else:
-        say("\nIl PM5100 non stava scrivendo: puoi togliere e ridare corrente.")
+        say("\nThe PM5100 was not writing: you can power-cycle it.")
 
 
 def main():
     if os.name != "nt":
-        sys.exit("Per ora questo programma funziona solo su Windows.")
+        sys.exit("This program works only on Windows for now.")
     if sys.version_info < (3, 8):
-        sys.exit("Serve Python 3.8 o piu' nuovo: https://www.python.org/downloads/")
+        sys.exit("Python 3.8 or newer is required: https://www.python.org/downloads/")
     if not is_admin():
-        print("Per impostare l'indirizzo IP servono i permessi di amministratore.\n"
-              "Rispondi SI alla finestra di Windows: il programma continua in una finestra nuova.")
+        print("Setting the IP address needs administrator rights.\n"
+              "Answer YES to the Windows prompt: the program continues in a new window.")
         args = subprocess.list2cmdline([os.path.abspath(__file__)] + sys.argv[1:])
         if ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, HERE, 1) <= 32:
-            sys.exit("Permesso negato: non e' stato cambiato nulla.")
+            sys.exit("Permission denied: nothing was changed.")
         return RELAUNCHED
     if not only_copy():
-        print("Il programma e' gia' aperto in un'altra finestra: usa quella.")
-        input("\nPremi Invio per chiudere.")
+        print("The program is already open in another window: use that one.")
+        input("\nPress Enter to close.")
         return 1
     log("=" * 40)
-    log("versione %s, immagine %s, Python %s, Windows %s%s" % (
+    log("version %s, image %s, Python %s, Windows %s%s" % (
         VERSION, SHA256[:8], sys.version.split()[0], sys.getwindowsversion().build,
-        ", solo controllo" if CHECK_ONLY else ""))
+        ", check only" if CHECK_ONLY else ""))
     code = 1
     try:
         check_folder()
         data = load_image()
-        restore_network()               # se una prova precedente si e' interrotta
-        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # niente sospensione
+        restore_network()               # in case an earlier run was interrupted
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # no sleep
         steps(packets(data))
         code = 0
     except Stop as e:
         log(traceback.format_exc())
-        title("FERMATO")
+        title("STOPPED")
         say(str(e))
     except KeyboardInterrupt:
-        title("INTERROTTO DA TE")
+        title("INTERRUPTED BY YOU")
         warn_power()
-    except Exception as e:              # la finestra non deve chiudersi senza spiegare
+    except Exception as e:              # the window must not close without an explanation
         log(traceback.format_exc())
-        title("ERRORE IMPREVISTO")
+        title("UNEXPECTED ERROR")
         say("%s: %s" % (type(e).__name__, e))
         warn_power()
     finally:
@@ -765,12 +765,12 @@ def main():
             restore_network()
         except Exception as e:
             log(traceback.format_exc())
-            say("Non riesco a rimettere la rete com'era (%s).\n"
-                "Metti la scheda Ethernet in automatico (DHCP)." % e)
+            say("Cannot restore the network settings (%s).\n"
+                "Set the Ethernet adapter to automatic (DHCP)." % e)
         if code:
-            say("\nSe chiedi aiuto, allega il file installa.log che trovi in questa cartella.")
+            say("\nIf you ask for help, attach the file install.log from this folder.")
         try:
-            input("\nPremi Invio per chiudere.")
+            input("\nPress Enter to close.")
         except (EOFError, KeyboardInterrupt):
             pass
     return code

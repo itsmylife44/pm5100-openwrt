@@ -1,116 +1,113 @@
-# OpenWrt su Zyxel PM5100 / PMG5100-T1 senza UART
+# OpenWrt for the Zyxel PM5100-T1 / PMG5100-T1
 
-*OpenWrt for the Zyxel PM5100-T1 GPON ONT, installed over Ethernet without opening the case. The guide is in Italian.*
+OpenWrt for this GPON ONT, installed from a Windows PC over the network cable. You don't open the case and you don't need a serial adapter.
 
-Installa OpenWrt usando solo il cavo di rete e un PC Windows. Non si apre l'ONT e non serve la seriale.
+**Status: experimental.** So far it runs on one device, which had Zyxel firmware V5.42(ACOB.0)b4. Use it at your own risk.
 
-**Stato: sperimentale.** Installato con successo finora su un solo apparecchio, che aveva il firmware Zyxel V5.42(ACOB.0)b4. Lo usi a tuo rischio.
+## Before you start
 
-## Prima di iniziare
+- The Zyxel settings, including changed passwords, are erased.
+- The Zyxel firmware stays in the other slot. Going back to it still needs a UART.
+- After the installation the ONT does not connect to the fiber by itself. Don't do this on the only ONT that gives you internet.
+- OpenWrt saves changes about 20 seconds after you make them, so don't cut the power right away.
+- If you forget the password or set a wrong IP address, you need a UART. Write both down.
 
-- Le impostazioni Zyxel (configurazione, password cambiate) vengono cancellate.
-- Il firmware Zyxel resta nell'altro slot. Per tornare indietro, al momento, serve comunque la UART.
-- Dopo l'installazione l'ONT non si collega da solo alla fibra: non farlo sull'unico ONT che ti dà internet.
-- Le modifiche fatte nella pagina web restano dopo il riavvio. Vengono salvate circa 20 secondi dopo, quindi non togliere corrente subito.
-- Se dimentichi la password o sbagli l'IP di OpenWrt, per ora serve la UART: annotali.
+## What you need
 
-## Cosa serve
+- A PC with Windows 11 and an Ethernet port. An up-to-date Windows 10 may work, and so does a USB-Ethernet adapter. Wi-Fi does not.
+- [Python 3.8 or newer](https://www.python.org/downloads/), with no extra libraries.
+- A network cable that goes straight from the PC to the ONT, with no router or switch in between.
+- The ZIP from the [latest release](../../releases/latest).
 
-- PC con Windows 11 e porta Ethernet (Windows 10 aggiornato potrebbe andare; va bene anche un adattatore USB).
-- [Python 3.8 o più nuovo](https://www.python.org/downloads/). Non servono librerie aggiuntive.
-- Un cavo di rete collegato **direttamente** dal PC all'ONT, senza router o switch in mezzo.
-- Lo ZIP dell'ultima versione, dalla pagina [Releases](../../releases/latest).
-- Una porta Ethernet libera: il Wi-Fi non va bene.
+## Install
 
-## Passaggi
+1. Right-click the ZIP, choose **Extract all**, open the new folder and double-click `install.bat`. Don't start it from inside the ZIP.
+2. Answer **Yes** when Windows asks for permission, which the program needs to set the PC's IP address. It continues in a new window.
+3. Read the warnings, type `INSTALL` and press Enter.
+4. Unplug the fiber from the ONT and press Enter.
+5. Connect the network cable, turn the ONT on, wait 1 minute and press Enter. The program sets the PC's IP address.
+6. When it asks, unplug the ONT's power supply. The program notices by itself.
+7. When it asks, wait 5 seconds and plug the power back in, once.
+8. During step 6 on the screen, **don't remove the power or the cable**.
+9. At the end the program asks you to restart the ONT, then checks that OpenWrt answers.
+10. Open `http://192.168.1.1` and log in as `root` with an empty password.
+11. Set a password in **System > Administration**.
 
-1. Fai clic destro sullo ZIP, scegli **Estrai tutto**, apri la cartella estratta e fai doppio clic su `installa.bat`. Non aprirlo da dentro lo ZIP.
-2. Rispondi **Sì** quando Windows chiede i permessi: servono per impostare l'indirizzo IP. Il programma continua in una finestra nuova.
-3. Leggi le avvertenze, scrivi `INSTALLA` e premi Invio.
-4. Togli la fibra dall'ONT e premi Invio.
-5. Collega il cavo di rete, accendi l'ONT, aspetta 1 minuto e premi Invio. Il programma imposta da solo l'IP del PC.
-6. Quando lo chiede, stacca l'alimentatore dell'ONT. Se ne accorge da solo.
-7. Quando lo chiede, aspetta 5 secondi e ricollega l'alimentatore, una volta sola.
-8. Durante il passo 6 **non togliere corrente e non staccare il cavo**.
-9. Alla fine il programma ti fa spegnere e riaccendere l'ONT, poi controlla che OpenWrt risponda.
-10. Apri `http://192.168.1.1`, utente `root`, password vuota.
-11. Metti subito una password in **Sistema → Amministrazione** e annotala.
+The program then puts the PC's network settings back. If you close the window halfway, it does that the next time you start it.
 
-Alla fine il programma rimette la rete del PC com'era. Se chiudi la finestra a metà, lo fa al lancio successivo.
+## IP address
 
-## Che indirizzo IP ha
-
-| Com'è collegato | Indirizzo |
+| Connected to | Address |
 |---|---|
-| Al PC, fibra disattivata | `192.168.1.1`, il PC prende l'IP da solo |
-| A una porta LAN del router, fibra disattivata | Lo riceve dal router, anche dopo 1 o 2 minuti: cerca `PM5100` tra i suoi dispositivi |
-| Alla WAN del router, fibra attiva | `192.168.1.1` fisso, non assegna indirizzi |
+| A PC, fiber disabled | `192.168.1.1`; the PC gets its own address |
+| A LAN port of the router, fiber disabled | Assigned by the router within 1 or 2 minutes; look for `PM5100` in its device list |
+| The WAN port of the router, fiber enabled | `192.168.1.1`, fixed, with no DHCP server |
 
-Se attivi la fibra mentre è collegato a una LAN, resta in attesa e parte solo quando sposti il cavo. Non riaccenderlo collegato a una LAN dopo aver attivato la fibra. L'IP automatico si spegne in **Rete → Fibra → Altri dati**.
+If you enable the fiber while the ONT is on a LAN port, it waits and starts only when you move the cable. Once the fiber is enabled, don't power it on while it is connected to a LAN port. You can turn off the automatic address in **Network > Fiber > Other details**.
 
-## Collegarlo alla fibra
+## Connect the fiber
 
-Ti servono i dati del vecchio ONT: seriale GPON e, se li conosci, modello, versione hardware e versione software.
+You need the details of your old ONT: the GPON serial number and, if you know them, the model, hardware version and software version.
 
-1. Apri `http://192.168.1.1`, poi **Rete → Fibra**.
-2. Scrivi i dati e spunta **Attiva la fibra**.
-3. Premi **Salva & Applica** e aspetta 30 secondi.
-4. Stacca la fibra dal vecchio ONT e lasciala staccata: due ONT con lo stesso seriale si disturbano.
-5. Collega la fibra al PM5100 e il cavo di rete alla porta WAN del router. VLAN, PPPoE o DHCP si impostano sul router, come prima.
+1. Open `http://192.168.1.1`, then **Network > Fiber**.
+2. Fill in the details and tick **Enable the fiber**.
+3. Press **Save & Apply** and wait 30 seconds.
+4. Unplug the fiber from the old ONT and leave it unplugged. Two ONTs with the same serial number interfere with each other.
+5. Plug the fiber into the PM5100 and connect its network port to the WAN port of the router. VLAN, PPPoE and DHCP stay configured on the router, as before.
 
-Lo stato deve diventare **O5**. Con la fibra attiva il PM5100 non assegna più indirizzi: per riaprire la pagina metti sul PC un IP fisso, per esempio `192.168.1.33`.
+The state should become **O5**. If it doesn't, or if it does but there is no internet, and the old ONT was a ZTE, try **Other details > Pad the model with zeros**.
 
-Se lo stato non arriva a O5 oppure ci arriva ma internet non va, e il vecchio ONT è uno ZTE, prova **Altri dati → Completa il modello con zeri**.
+With the fiber enabled the PM5100 no longer assigns addresses. If you can't open its page through the router, connect a PC directly and give it a fixed IP such as `192.168.1.33`.
 
-Usa solo i dati del tuo ONT, sulla tua linea.
+Use only the details of your own ONT, on your own line.
 
-## Grafici e velocità
+## Charts and speed
 
-**Stato → Fibra** mostra traffico, segnale e temperature degli ultimi 5 minuti, dell'ultima ora o delle ultime 24 ore. I dati stanno in memoria e ripartono da zero a ogni riavvio. La temperatura del processore è una stima: su alcuni esemplari manca la taratura del sensore.
+**Status > Fiber** shows traffic, signal and temperatures for the last 5 minutes, hour or day. The data is kept in memory and starts again after a reboot. The CPU temperature is an estimate.
 
-L'accelerazione hardware è accesa di norma. Su una linea FiberCop da 2,5 Gbit/s ha dato 2,1 Gbit/s in download e 1 in upload, contro 0,6 e 0,4 senza. Si spegne da **Rete → Fibra → Altri dati**.
+Hardware acceleration is on by default. On a 2.5 Gbit/s FiberCop line, speed tests gave between 1.4 and 2.1 Gbit/s down and about 1 Gbit/s up. Without acceleration the same line gave 0.6 and 0.4.
 
-La pagina riprende lo stile di [Peter-Pon](https://github.com/metal-stress/peter-pon-openwrt-falcon).
+## Update
 
-## Aggiornare OpenWrt
+**System > GitHub Update** compares your version with the latest release and installs it. The PM5100 has no internet access of its own, so your browser downloads the file and copies it over. Keep the PC online while the page is open. The connection drops for a few minutes during the update.
 
-Da **Sistema → Backup / Flash firmware**, caricando il nuovo `pm5100-openwrt-zyxel.bin`. Scrive solo nello slot di OpenWrt e le impostazioni restano. Non spuntare mai l'opzione che forza l'aggiornamento.
+The page checks the SHA-256 of the copied file, and the PM5100 checks the format and model before writing. Only the OpenWrt slot is written, and the settings stay.
 
-Se dopo l'aggiornamento la pagina Fibra sembra quella vecchia, è il browser: aprila in una finestra anonima o cancella i dati del sito `192.168.1.1`.
+Versions 1.0 and 1.1 don't have this page. From those, download `pm5100-openwrt-zyxel.bin` from the [latest release](../../releases/latest) and upload it in **System > Backup / Flash Firmware**. Never tick the option that forces the upgrade.
 
-## Se lo lancio due volte?
+## Running the installer twice
 
-Si ferma senza scrivere niente. Il bootloader scrive sempre nello slot non attivo, quindi una seconda installazione finirebbe sopra il firmware Zyxel. Per evitarlo il programma chiede prima al bootloader quale firmware è attivo, e invia il file solo se è quello Zyxel. Se non riceve risposta, si ferma.
+It stops without writing anything. The bootloader always writes to the inactive slot, so a second installation would overwrite the Zyxel firmware. The program asks the bootloader which firmware is active and continues only if it is Zyxel's.
 
-Per vedere cosa risponderebbe senza installare niente, usa `controlla.bat`: ti fa scrivere `CONTROLLA`, chiede al PM5100 quale firmware usa e si ferma sempre prima di inviare il file. Anche qui bisogna togliere e ridare corrente.
+To see the answer without installing, use `check.bat`. It asks the same question and always stops before sending the file. You have to unplug the power here too.
 
-Il controllo sta in questo programma: con altri strumenti Multiboot puoi ancora sovrascrivere il firmware originale.
+This check is in the installer. Other Multiboot tools can still overwrite the original firmware.
 
-## Se si ferma
+## If it stops
 
-| Messaggio | Cosa fare |
+| Message | What to do |
 |---|---|
-| Mancano dei file | Hai aperto lo ZIP senza estrarlo: **Estrai tutto** e riprova. |
-| Python non è installato, oppure è troppo vecchio | Installalo dal link qui sopra e rilancia. |
-| Il programma è già aperto | Usa l'altra finestra: due copie insieme non sono permesse. |
-| Il file è rovinato | Riscarica lo ZIP. |
-| Il PM5100 non ha risposto | Cavo diretto, togli la corrente e non il cavo, controlla antivirus e firewall, poi rilancia. |
-| OpenWrt è già installato | È già a posto. Togli e ridai corrente. |
-| Non riconosco il firmware attivo | Non è una versione prevista. Non è stato scritto nulla. |
-| Non ho ricevuto l'esito | Aspetta 5 minuti, togli e ridai corrente, prova `http://192.168.1.1`. |
+| Some files are missing | The ZIP was opened without extracting it. Choose **Extract all** and try again. |
+| Python is not installed, or it is too old | Install it from the link above and start again. |
+| The program is already open | Use the other window. |
+| The file is damaged | Download the ZIP again. |
+| The PM5100 did not answer | Use a direct cable, remove the power and not the cable, check antivirus and firewall, then start again. |
+| OpenWrt is already installed | Nothing to fix. Power-cycle the ONT. |
+| The active firmware is not one this program knows | This version is not supported yet. Nothing was written. |
+| No result was received | Wait 5 minutes, power-cycle the ONT and try `http://192.168.1.1`. |
 
-Se chiudi la finestra durante il passo 6, **non togliere corrente per 15 minuti**. Poi togli e ridai corrente e prova `http://192.168.1.1`.
+If you close the window while it is installing, **leave the power on for 15 minutes**. Then power-cycle the ONT and try `http://192.168.1.1`.
 
-Il programma scrive quello che fa in `installa.log`, nella sua cartella. Se chiedi aiuto, allega quel file: non contiene password né il seriale dell'ONT.
+The program writes a log to `install.log` in its own folder. Attach it when you ask for help. It contains no passwords and no ONT serial number.
 
-## Sorgenti
+## Source code
 
-- [airoha_kernel, ramo `pm5100-t1`](https://github.com/itsmylife44/airoha_kernel/tree/pm5100-t1): Linux 6.18.71 con le modifiche per l'EN7523.
-- [openwrt, ramo `pm5100-t1`](https://github.com/itsmylife44/openwrt/tree/pm5100-t1): supporto per il PM5100, salvataggio delle impostazioni e pagine LuCI.
-- [Come compilare](compila/COMPILARE.md).
+- [Kernel, branch `pm5100-t1`](https://github.com/itsmylife44/airoha_kernel/tree/pm5100-t1)
+- [OpenWrt, branch `pm5100-t1`](https://github.com/itsmylife44/openwrt/tree/pm5100-t1), with the device support, saved settings and web pages
+- [How to build the image](https://github.com/itsmylife44/pm5100-openwrt/tree/main/build)
 
-I due rami partono dal lavoro di [Sirherobrine23](https://github.com/Sirherobrine23), che ha scritto il supporto GPON e OMCI usato qui. La grafica riprende lo stile di Peter-Pon.
+Both branches start from the work of [Sirherobrine23](https://github.com/Sirherobrine23), who wrote the GPON and OMCI support used here. The charts follow the look of [Peter-Pon](https://github.com/metal-stress/peter-pon-openwrt-falcon).
 
-## Licenza
+## License
 
-GPL-2.0, salvo dove i singoli file indicano altro.
+GPL-2.0, except where a file says otherwise.

@@ -2,3 +2,6 @@
 *.log
 __pycache__/
 *.zip
+/work/
+/out/
+network-to-restore.json

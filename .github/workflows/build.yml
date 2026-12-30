@@ -1,0 +1,104 @@
+name: Build
+
+# Builds the kernel and the image after every change here or in the two source
+# forks. The result is a pre-release: the update page does not offer it.
+on:
+  push:
+    branches: [main]
+    paths: ['build/**', 'installer/**', VERSION, .github/workflows/build.yml]
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.heads.outputs.run }}
+      linux: ${{ steps.heads.outputs.linux }}
+      openwrt: ${{ steps.heads.outputs.openwrt }}
+    steps:
+      - id: heads
+        env:
+          OWNER: ${{ github.repository_owner }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          tip() { git ls-remote --exit-code "https://github.com/$OWNER/$1.git" refs/heads/pm5100-t1 | cut -f1; }
+          linux=$(tip airoha_kernel)
+          openwrt=$(tip openwrt)
+          last=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/firmware/last-build.json" || echo '{}')
+          run=true
+          if [ "$EVENT" = schedule ] && [ "$(jq -r '"\(.linux) \(.openwrt)"' <<< "$last")" = "$linux $openwrt" ]; then
+            run=false
+          fi
+          printf '%s\n' "run=$run" "linux=$linux" "openwrt=$openwrt" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      LINUX: ${{ needs.check.outputs.linux }}
+      OPENWRT: ${{ needs.check.outputs.openwrt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy build-essential clang flex bison gawk gettext git libncurses-dev libssl-dev \
+            libelf-dev python3-setuptools rsync swig unzip zlib1g-dev file wget xz-utils zstd
+          df -h .
+
+      - name: Get the sources
+        run: |
+          mkdir work
+          get() {
+            git init -q "work/$1"
+            git -C "work/$1" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY_OWNER/$2.git" "$3"
+            git -C "work/$1" checkout -q FETCH_HEAD
+          }
+          get linux airoha_kernel "$LINUX"
+          get openwrt openwrt "$OPENWRT"
+
+      - uses: actions/cache@v6
+        with:
+          path: work/openwrt/dl
+          key: dl-${{ needs.check.outputs.openwrt }}
+          restore-keys: dl-
+
+      - name: Build
+        run: |
+          version="$(cat VERSION).$GITHUB_RUN_NUMBER"
+          echo "RELEASE=$version" >> "$GITHUB_ENV"
+          build/build.sh "$version" work out
+          df -h .
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kernel=$(jq -r .kernel out/latest.json)
+          cat > notes.md <<EOF
+          Linux $kernel for the Zyxel PM5100-T1 / PMG5100-T1.
+
+          - First installation: download \`pm5100-openwrt-$RELEASE.zip\`, extract it and follow the [guide](https://github.com/$GITHUB_REPOSITORY#install).
+          - OpenWrt already on the PM5100: upload \`pm5100-openwrt-zyxel.bin\` in System > Backup / Flash Firmware. Full releases can also be installed from System > GitHub Update.
+
+          Builds marked as pre-release are made automatically and nobody has tried them on a device yet.
+
+          Sources: [kernel](https://github.com/$GITHUB_REPOSITORY_OWNER/airoha_kernel/tree/$LINUX), [OpenWrt](https://github.com/$GITHUB_REPOSITORY_OWNER/openwrt/tree/$OPENWRT), [build files](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/build).
+          EOF
+          gh release create "v$RELEASE" out/*.zip out/pm5100-openwrt-zyxel.bin out/latest.json out/SHA256SUMS \
+            --prerelease --target "$GITHUB_SHA" --title "$RELEASE (Linux $kernel)" --notes-file notes.md
+          jq -n --arg v "$RELEASE" --arg l "$LINUX" --arg o "$OPENWRT" '{version: $v, linux: $l, openwrt: $o}' > last-build.json
+          build/firmware_branch.sh "Record build $RELEASE" last-build.json

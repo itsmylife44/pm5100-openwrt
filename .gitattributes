@@ -1,5 +1,2 @@
-* text=auto
-*.bat text eol=crlf
-*.py text eol=lf
-*.patch -text
-config text eol=lf
+* text=auto eol=lf
+*.bat eol=crlf

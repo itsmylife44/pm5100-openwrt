@@ -1,0 +1,33 @@
+name: Kernel news
+
+# Opens an issue when kernel.org publishes a newer version in the same series.
+on:
+  schedule:
+    - cron: '40 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          ours=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY_OWNER/airoha_kernel/pm5100-t1/Makefile" \
+            | sed -n 's/^\(VERSION\|PATCHLEVEL\|SUBLEVEL\) = //p' | head -n 3 | paste -sd.)
+          series=${ours%.*}
+          new=$(curl -fsSL https://www.kernel.org/releases.json \
+            | jq -r --arg s "$series." '.releases[].version | select(startswith($s))' | sort -V | tail -n 1)
+          echo "ours: $ours, kernel.org: ${new:-none}"
+          if [ -z "$new" ] || [ "$(printf '%s\n' "$ours" "$new" | sort -V | tail -n 1)" = "$ours" ]; then
+            exit 0
+          fi
+          title="Linux $new is available"
+          if [ "$(gh issue list --state all --search "in:title \"$title\"" --json number --jq length)" = 0 ]; then
+            gh issue create --title "$title" \
+              --body "The kernel fork is at $ours. Changes: https://cdn.kernel.org/pub/linux/kernel/v${series%%.*}.x/ChangeLog-$new"
+          fi

@@ -1,0 +1,37 @@
+name: Offer to devices
+
+# Clearing "Set as a pre-release" on a tested build makes the update page offer
+# that same file. Nothing is built again.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v1.2.5
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: offer
+
+jobs:
+  offer:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          gh release download "$TAG" -D out
+          (cd out && sha256sum -c SHA256SUMS)
+          test "$(sha256sum out/pm5100-openwrt-zyxel.bin | cut -d' ' -f1)" = "$(jq -r .sha256 out/latest.json)"
+          test "v$(jq -r .version out/latest.json)" = "$TAG"
+          image=$(jq -r .file out/latest.json)
+          mv out/pm5100-openwrt-zyxel.bin "out/$image"
+          build/firmware_branch.sh "Offer $TAG" "out/$image" out/latest.json
