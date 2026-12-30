@@ -1,8 +1,9 @@
 """Install OpenWrt on the Zyxel PM5100 / PMG5100-T1 over Ethernet, WITHOUT a UART.
 
-Usage (Windows):  double-click install.bat   or   python install_openwrt.py
+Windows:       double-click install.bat
+Mac and Linux: python3 install_openwrt.py
 
-Check only, never installs:  double-click check.bat
+Check only, never installs: check.bat, or python3 install_openwrt.py check
 
 It uses the Multiboot feature of the Zyxel bootloader (zycast format,
 bmork/zyxel-hacks). Python is the only requirement.
@@ -19,9 +20,11 @@ active it would overwrite the Zyxel firmware. So:
 Do not remove these checks.
 """
 import ctypes
+import errno
 import hashlib
 import json
 import os
+import platform
 import re
 import socket
 import struct
@@ -33,6 +36,10 @@ import time
 import traceback
 import zlib
 
+if os.name != "nt":
+    import fcntl
+
+WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERSION = "dev"        # filled in by build/package.py
 SAVED = os.path.join(HERE, "network-to-restore.json")
@@ -71,7 +78,8 @@ def log(text):
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             # the home folder contains the user's name: keep it out of the log
-            for line in str(text).replace(os.path.expanduser("~"), "~").splitlines():
+            home = os.path.expanduser("~" + os.environ.get("SUDO_USER", ""))
+            for line in str(text).replace(home, "~").splitlines():
                 f.write(time.strftime("%Y-%m-%d %H:%M:%S  ") + line + "\n")
     except OSError:
         pass
@@ -89,7 +97,8 @@ def ask(text):
     try:
         answer = input(text).strip()
     except EOFError:
-        raise Stop("Cannot read the keyboard: start the program with install.bat.") from None
+        raise Stop("Cannot read the keyboard: start the program with %s."
+                   % ("install.bat" if WINDOWS else "python3 install_openwrt.py")) from None
     log(text.strip() + " " + answer)
     return answer
 
@@ -142,6 +151,13 @@ def parse_status(packet):
     return {"code": packet[100], "product": text(20, 52), "version": text(58, 90)}
 
 
+def status_from_frame(frame):
+    """The same message, inside an Ethernet frame (Ethernet 14 + IP 20 + UDP 8)."""
+    if frame[12:14] != b"\x08\x00" or frame[36:38] != struct.pack(">H", STATUS_PORT):
+        return None
+    return parse_status(frame[42:170])
+
+
 def refuse(status):
     """Why NOT to install, or None if the active slot holds the Zyxel firmware."""
     if status["code"] != 1:
@@ -189,7 +205,7 @@ class Sender(threading.Thread):
             sock.close()
 
 
-def open_sender(ip):
+def open_sender(ip, _index):
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
@@ -205,7 +221,7 @@ def open_sender(ip):
 class Listener:
     """Listens to the bootloader. Reopens often, because the link comes and goes at power-on."""
 
-    def __init__(self, ip):
+    def __init__(self, ip, _index):
         self.ip, self.socks, self.last = ip, [], 0
 
     def poll(self):
@@ -243,11 +259,9 @@ def status_from_text(text):
         if not m:
             continue
         if m[1] == "0000":
-            # Ethernet 14 + IP 20 + UDP 8
-            if frame[12:14] == b"\x08\x00" and frame[36:38] == struct.pack(">H", STATUS_PORT):
-                st = parse_status(frame[42:170])
-                if st and st not in found:
-                    found.append(st)
+            st = status_from_frame(frame)
+            if st and st not in found:
+                found.append(st)
             frame = b""
         frame += bytes.fromhex(m[2].replace(" ", ""))
     return found
@@ -381,23 +395,26 @@ def restore_commands(cfg):
     return out
 
 
+def undo_network(cfg):
+    commands = restore_commands(cfg)
+    pktmon("stop")                      # only matters if an earlier run was interrupted
+    pktmon("filter", "remove")
+    return [netsh(*c) for c in commands][1]
+
+
 def restore_network():
     if not os.path.exists(SAVED):
         return
     try:
         with open(SAVED, encoding="utf-8") as f:
-            cfg = json.load(f)
-        commands = restore_commands(cfg)
+            ok = undo_network(json.load(f))
     except (ValueError, KeyError, TypeError) as e:
         log("saved network settings unreadable: %r" % e)
         os.remove(SAVED)
         say("WARNING: cannot read the PC's old network settings.\n"
             "If the internet does not work, set the Ethernet adapter to automatic (DHCP).")
         return
-    pktmon("stop")                      # only matters if an earlier run was interrupted
-    pktmon("filter", "remove")
-    ok = [netsh(*c) for c in commands]
-    if ok[1]:
+    if ok:
         os.remove(SAVED)
         say("PC network settings restored.")
     else:
@@ -418,11 +435,16 @@ def save_config(cfg):
     os.replace(SAVED + ".tmp", SAVED)
 
 
-def prepare_network(index, used):
-    """Sets 192.168.1.x on the chosen adapter. Returns the address."""
+def free_address(used):
     ip = next(("192.168.1.%d" % n for n in range(33, 60) if "192.168.1.%d" % n not in used), None)
     if not ip:
         raise Stop("No free address found: turn off Wi-Fi and any VPN, then run this again.")
+    return ip
+
+
+def prepare_network(index, used):
+    """Sets 192.168.1.x on the chosen adapter. Returns the address."""
+    ip = free_address(used)
     save_config(read_config(index))
     # without duplicate detection the address is ready at once: the bootloader
     # listens for only 5 seconds
@@ -445,6 +467,332 @@ def link_up(index):
     if ctypes.windll.iphlpapi.GetIfEntry2(row):
         return False
     return struct.unpack_from("<I", row, 1164)[0] == 1
+
+
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
+def become_admin():
+    print("Setting the IP address needs administrator rights.\n"
+          "Answer YES to the Windows prompt: the program continues in a new window.")
+    args = subprocess.list2cmdline([os.path.abspath(__file__)] + sys.argv[1:])
+    if ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, HERE, 1) <= 32:
+        sys.exit("Permission denied: nothing was changed.")
+    return RELAUNCHED
+
+
+def only_copy():
+    """False if the program is already open. The lock goes away when it exits."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    handle = kernel.CreateMutexW(None, False, "Global\\pm5100-openwrt-installer")
+    return bool(handle) and ctypes.get_last_error() != 183      # ERROR_ALREADY_EXISTS
+
+
+def stay_awake():
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
+
+
+def connect_router(ip, _index):
+    return socket.create_connection((ROUTER, 80), 2, (ip, 0))
+
+
+# ----------------------------------------------------------- Mac and Linux
+#
+# Here the program talks to the network adapter directly, with whole Ethernet
+# frames. It needs no IP address and no open firewall port, and it works from the
+# first millisecond of link. The address is only added at the end, to see whether
+# the OpenWrt page answers. The adapter is identified by its name.
+
+def inet_sum(data):
+    s = sum(struct.unpack(">%dH" % ((len(data) + 1) // 2), data + bytes(len(data) % 2)))
+    while s >> 16:
+        s = (s & 0xffff) + (s >> 16)
+    return ~s & 0xffff
+
+
+def frame(mac, ip, packet):
+    """Ethernet, IP and UDP headers for a packet to the bootloader's multicast group."""
+    src, dst = socket.inet_aton(ip), socket.inet_aton(GROUP)
+    size = 8 + len(packet)
+    udp = struct.pack(">HHHH", 50631, PORT, size, 0) + packet
+    udp_sum = inet_sum(src + dst + struct.pack(">HH", 17, size) + udp) or 0xffff
+    head = struct.pack(">BBHHHBBH", 0x45, 0, 20 + size, 0, 0, 1, 17, 0) + src + dst
+    head = head[:10] + struct.pack(">H", inet_sum(head)) + head[12:]
+    return (b"\x01\x00\x5e" + bytes([dst[1] & 0x7f]) + dst[2:] + mac + b"\x08\x00"
+            + head + udp[:6] + struct.pack(">H", udp_sum) + packet)
+
+
+def split_bpf(data):
+    """Frames in a buffer read from a Mac /dev/bpf device."""
+    out, at = [], 0
+    while at + 18 <= len(data):
+        size, _, head = struct.unpack_from("=IIH", data, at + 8)
+        out.append(data[at + head:at + head + size])
+        at += (head + size + 3) & ~3
+    return out
+
+
+class LinuxPort:
+    """Raw access to a network adapter."""
+
+    def __init__(self, name):
+        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+        try:
+            self.sock.bind((name, 0x0800))
+            # SOL_PACKET, PACKET_ADD_MEMBERSHIP, PACKET_MR_PROMISC
+            self.sock.setsockopt(263, 1, struct.pack("IHH8s", socket.if_nametoindex(name), 1, 0, b""))
+            self.sock.setblocking(False)
+        except OSError:
+            self.sock.close()
+            raise
+
+    def send(self, data):
+        try:
+            self.sock.send(data)
+        except BlockingIOError:
+            pass                        # queue full: the file is sent in a loop anyway
+
+    def receive(self):
+        try:
+            return [self.sock.recv(2048)]
+        except BlockingIOError:
+            return []
+
+    def close(self):
+        self.sock.close()
+
+
+class MacPort:
+    """Raw access to a network adapter."""
+
+    def __init__(self, name):
+        for n in range(256):
+            try:
+                self.fd = os.open("/dev/bpf%d" % n, os.O_RDWR | os.O_NONBLOCK)
+                break
+            except OSError as e:
+                if e.errno != errno.EBUSY:      # used by another program
+                    raise
+        else:
+            raise OSError("no free /dev/bpf device")
+        try:
+            fcntl.ioctl(self.fd, 0x8020426c, struct.pack("16s16x", name.encode()))  # BIOCSETIF
+            for request in (0x80044270, 0x80044275):        # BIOCIMMEDIATE, BIOCSHDRCMPLT
+                fcntl.ioctl(self.fd, request, struct.pack("I", 1))
+            fcntl.ioctl(self.fd, 0x80044277, struct.pack("I", 0))                   # BIOCSSEESENT
+            fcntl.ioctl(self.fd, 0x20004269)                                        # BIOCPROMISC
+            self.size = struct.unpack("I", fcntl.ioctl(self.fd, 0x40044266, bytes(4)))[0]
+        except OSError:
+            os.close(self.fd)
+            raise
+
+    def send(self, data):
+        os.write(self.fd, data)
+
+    def receive(self):
+        try:
+            return split_bpf(os.read(self.fd, self.size))
+        except BlockingIOError:
+            return []
+
+    def close(self):
+        os.close(self.fd)
+
+
+def command(*args):
+    """Output of a system command, or None if it failed."""
+    try:
+        r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                           errors="replace", env=dict(os.environ, LC_ALL="C"))
+    except OSError as e:
+        log("%s: %r" % (args[0], e))
+        return None
+    if r.returncode:
+        log("%s: %s" % (" ".join(args), r.stderr.strip()))
+        return None
+    return r.stdout
+
+
+def sysfs(name, item):
+    try:
+        with open("/sys/class/net/%s/%s" % (name, item)) as f:
+            return f.read().strip()
+    except OSError:                     # "carrier" cannot be read while the adapter is off
+        return ""
+
+
+def mac_cards(ports):
+    """Ethernet adapters in the output of networksetup -listallhardwareports."""
+    return [(name, dev) for name, dev in re.findall(r"Hardware Port: (.*)\nDevice: (en\d+)", ports)
+            if not re.match(r"Wi-Fi|AirPort|Bluetooth|iPhone|iPad|Thunderbolt (\d|Bridge)", name)]
+
+
+if not WINDOWS:
+    class UnixSender:
+        def __init__(self, ip, name):
+            self.ip = ip
+            self.mac = bytes.fromhex(hardware_address(name).replace(":", ""))
+            self.port = (MacPort if MAC else LinuxPort)(name)
+
+        def sendto(self, packet, _address):
+            self.port.send(frame(self.mac, self.ip, packet))
+
+        def close(self):
+            self.port.close()
+
+    open_sender = UnixSender
+
+    class Listener:
+        """Listens to the bootloader. The port stays open while the link comes and goes."""
+
+        def __init__(self, _ip, name):
+            self.name, self.port = name, None
+            self.poll()
+
+        def poll(self):
+            found = []
+            try:
+                self.port = self.port or (MacPort if MAC else LinuxPort)(self.name)
+                while True:
+                    frames = self.port.receive()
+                    if not frames:
+                        break
+                    for f in frames:
+                        st = status_from_frame(f)
+                        if st and st not in found:
+                            found.append(st)
+            except OSError as e:
+                # Linux reports "network is down" once and goes on; a USB adapter may be gone
+                if self.port and e.errno != errno.ENETDOWN:
+                    self.port.close()
+                    self.port = None
+            return found
+
+    class Capture:
+        """Not needed here: Listener already sees every frame."""
+        since = 0
+
+        def start(self):
+            return True
+
+        def stop(self):
+            pass
+
+        def take(self, again=True):
+            return []
+
+    def hardware_address(name):
+        if not MAC:
+            return sysfs(name, "address")
+        m = re.search(r"\bether ([0-9a-f:]{17})", command("ifconfig", name) or "")
+        if not m:
+            raise OSError("no hardware address for " + name)
+        return m[1]
+
+    def cards():
+        """Physical Ethernet adapters (no Wi-Fi, Bluetooth or virtual adapters)."""
+        if MAC:
+            found = mac_cards(command("networksetup", "-listallhardwareports") or "")
+        else:
+            found = []
+            for name in sorted(os.listdir("/sys/class/net")):
+                base = "/sys/class/net/%s/" % name
+                kind = re.search(r"DEVTYPE=(\w+)", sysfs(name, "uevent"))
+                if (os.path.exists(base + "device") and sysfs(name, "type") == "1"
+                        and not os.path.exists(base + "phy80211") and not kind):
+                    driver = os.path.basename(os.path.realpath(base + "device/driver"))
+                    found.append((driver, name))
+        for _, name in found:           # an adapter that is off never shows a link
+            command(*(("ifconfig", name, "up") if MAC else ("ip", "link", "set", name, "up")))
+        return [{"Name": name, "InterfaceDescription": text, "ifIndex": name,
+                 "Status": "Up" if link_up(name) else "Down"} for text, name in found]
+
+    def addresses():
+        if MAC:
+            out, name = [], ""
+            for line in (command("ifconfig") or "").splitlines():
+                m = re.match(r"(\w+): ", line)
+                name = m[1] if m else name
+                m = re.match(r"\s+inet (\S+)", line)
+                if m:
+                    out.append({"IPAddress": m[1], "ifIndex": name})
+            return out
+        found = re.findall(r"^\d+: (\S+)\s+inet ([\d.]+)", command("ip", "-o", "-4", "addr") or "", re.M)
+        return [{"IPAddress": ip, "ifIndex": name} for name, ip in found]
+
+    def link_up(name):
+        """True if the cable is connected to a powered device."""
+        if MAC:
+            return "status: active" in (command("ifconfig", name) or "")
+        return sysfs(name, "carrier") == "1"
+
+    def prepare_network(name, used):
+        """Chooses the address. It is added to the adapter only by connect_router."""
+        ip = free_address(used | {a["IPAddress"] for a in addresses()})
+        save_config({"index": name, "ip": ip, "dhcp": True})
+        return ip
+
+    def undo_network(cfg):
+        name, ip = cfg["index"], cfg["ip"]
+        if {"IPAddress": ip, "ifIndex": name} not in addresses():
+            return True
+        return command(*(("ifconfig", name, "inet", ip, "-alias") if MAC else
+                         ("ip", "addr", "del", ip + "/24", "dev", name))) is not None
+
+    def connect_router(ip, name):
+        # every time, because the system may remove it when the link drops
+        command(*(("ifconfig", name, "inet", ip, "netmask", "255.255.255.0", "alias") if MAC else
+                  ("ip", "addr", "replace", ip + "/24", "dev", name)))
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            # only through this adapter: Wi-Fi may use the same addresses
+            if MAC:
+                s.setsockopt(socket.IPPROTO_IP, 25, socket.if_nametoindex(name))    # IP_BOUND_IF
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode())
+            s.settimeout(2)
+            s.bind((ip, 0))
+            s.connect((ROUTER, 80))
+        except OSError:
+            s.close()
+            raise
+        return s
+
+    def is_admin():
+        return os.geteuid() == 0
+
+    def become_admin():
+        print("Using the network adapter directly needs administrator rights.\n"
+              "Type the password of this computer if asked. Nothing appears while you type.", flush=True)
+        try:
+            os.execvp("sudo", ["sudo", sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+        except OSError:
+            sys.exit("sudo is missing: run this program as root.")
+
+    def only_copy():
+        """False if the program is already open. The lock goes away when it exits."""
+        only_copy.file = open("/var/run/pm5100-openwrt-installer.lock", "w")
+        try:
+            fcntl.flock(only_copy.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+    def stay_awake():
+        pid = str(os.getpid())
+        args = ["caffeinate", "-i", "-w", pid] if MAC else [
+            "systemd-inhibit", "--what=idle:sleep", "--why=Installing OpenWrt",
+            "tail", "--pid=" + pid, "-f", "/dev/null"]
+        try:
+            subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
 
 # ------------------------------------------------------------- installation
@@ -547,9 +895,9 @@ def install(connect, listener, capture, link, pkts):
                % ROUTER)
 
 
-def openwrt_answers(ip):
+def openwrt_answers(ip, index):
     try:
-        with socket.create_connection((ROUTER, 80), 2, (ip, 0)) as s:
+        with connect_router(ip, index) as s:
             s.sendall(b"GET / HTTP/1.0\r\nHost: 192.168.1.1\r\n\r\n")
             data = b""
             while len(data) < 20000:
@@ -580,7 +928,7 @@ def first_boot(link, answers):
 
 def choose_card(found):
     if not found:
-        raise Stop("This PC has no usable Ethernet port.\n"
+        raise Stop("This computer has no usable Ethernet port.\n"
                    "You need a network port or a USB-Ethernet adapter: Wi-Fi does not work.")
     if len(found) == 1:
         return found[0]
@@ -611,11 +959,14 @@ INTRO_CHECK = """
 Asks the PM5100 which firmware it is running and tells you if you can install.
 It does NOT install anything. You will have to power-cycle the PM5100."""
 
-CHANGES = """
+CHANGES = ("""
 WHAT CHANGES ON THE PC (everything is put back at the end)
 - Sets an IP address on the Ethernet port.
 - Opens UDP port %d in the firewall, to hear the answer of the PM5100.
 - Captures the packets of that port only, with the Windows monitor (pktmon).""" % STATUS_PORT
+           if WINDOWS else """
+WHAT CHANGES ON THE COMPUTER (it is put back at the end)
+- Adds an IP address to the Ethernet port, to see if OpenWrt answers.""")
 
 
 def steps(pkts):
@@ -638,20 +989,21 @@ def steps(pkts):
         raise Stop("Port '%s' has no link: check the cable and that the PM5100 "
                    "is on." % card["Name"])
 
-    title("STEP 3 - SETTING THE PC'S IP ADDRESS")
+    title("STEP 3 - SETTING THE PC'S IP ADDRESS" if WINDOWS else "STEP 3 - PREPARING THE NETWORK PORT")
     here = addresses()
     ip = prepare_network(index, {a["IPAddress"] for a in here if a["ifIndex"] != index})
-    say("Port '%s': address %s set. You do not need to do anything." % (card["Name"], ip))
+    say(("Port '%s': address %s set. You do not need to do anything." if WINDOWS else
+         "Port '%s' ready (address %s). You do not need to do anything.") % (card["Name"], ip))
     same = any(a["IPAddress"].startswith("192.168.1.") and a["ifIndex"] != index for a in here)
 
     capture = Capture()
     if not capture.start():
         say("Note: the Windows packet monitor did not start; trying anyway.")
     try:
-        install(lambda: open_sender(ip), Listener(ip), capture, lambda: link_up(index), pkts)
+        install(lambda: open_sender(ip, index), Listener(ip, index), capture, lambda: link_up(index), pkts)
     finally:
         capture.stop()
-    first_boot(lambda: link_up(index), lambda: openwrt_answers(ip))
+    first_boot(lambda: link_up(index), lambda: openwrt_answers(ip, index))
     with open(SAVED, encoding="utf-8") as f:
         fixed = not json.load(f)["dhcp"]
     title("DONE: OPENWRT IS INSTALLED")
@@ -667,22 +1019,8 @@ def steps(pkts):
 """ % ("\n   Turn off the PC's Wi-Fi: your home network uses the same addresses." if same else "",
        ROUTER,
        "\n   Your adapter has a fixed IP: set it to automatic (DHCP) to open the page."
-       if fixed else ""))
-
-
-def is_admin():
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except (AttributeError, OSError):
-        return False
-
-
-def only_copy():
-    """False if the program is already open. The lock goes away when it exits."""
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateMutexW.restype = ctypes.c_void_p
-    handle = kernel.CreateMutexW(None, False, "Global\\pm5100-openwrt-installer")
-    return bool(handle) and ctypes.get_last_error() != 183      # ERROR_ALREADY_EXISTS
+       if fixed else "" if WINDOWS else
+       "\n   If the page does not open, set the Ethernet port to automatic (DHCP)."))
 
 
 def load_image():
@@ -721,31 +1059,28 @@ def warn_power():
 
 
 def main():
-    if os.name != "nt":
-        sys.exit("This program works only on Windows for now.")
+    if not (WINDOWS or MAC or sys.platform.startswith("linux")):
+        sys.exit("This program works on Windows, Mac and Linux.")
+    if "microsoft" in platform.release().lower():
+        sys.exit("This is Linux inside Windows, which cannot use the network port: start install.bat.")
     if sys.version_info < (3, 8):
         sys.exit("Python 3.8 or newer is required: https://www.python.org/downloads/")
     if not is_admin():
-        print("Setting the IP address needs administrator rights.\n"
-              "Answer YES to the Windows prompt: the program continues in a new window.")
-        args = subprocess.list2cmdline([os.path.abspath(__file__)] + sys.argv[1:])
-        if ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, HERE, 1) <= 32:
-            sys.exit("Permission denied: nothing was changed.")
-        return RELAUNCHED
+        return become_admin()
     if not only_copy():
         print("The program is already open in another window: use that one.")
         input("\nPress Enter to close.")
         return 1
     log("=" * 40)
-    log("version %s, image %s, Python %s, Windows %s%s" % (
-        VERSION, SHA256[:8], sys.version.split()[0], sys.getwindowsversion().build,
+    log("version %s, image %s, Python %s, %s%s" % (
+        VERSION, SHA256[:8], sys.version.split()[0], platform.platform(),
         ", check only" if CHECK_ONLY else ""))
     code = 1
     try:
         check_folder()
         data = load_image()
         restore_network()               # in case an earlier run was interrupted
-        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # no sleep
+        stay_awake()
         steps(packets(data))
         code = 0
     except Stop as e:

@@ -1,0 +1,27 @@
+name: Installer test
+
+# Runs the whole installer on Mac and Linux against a simulated PM5100.
+on:
+  push:
+    paths: ['installer/**', 'tests/**', .github/workflows/installer.yml]
+  pull_request:
+    paths: ['installer/**', 'tests/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, macos-15, macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # the Python that comes with the system, as most people have it
+      - run: /usr/bin/python3 --version && sudo env CI=1 /usr/bin/python3 tests/test_unix.py
