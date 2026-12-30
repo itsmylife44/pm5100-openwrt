@@ -81,10 +81,11 @@ jobs:
           key: dl-${{ needs.check.outputs.openwrt }}
           restore-keys: dl-
 
-      # The compiler and the host tools depend only on these files.
+      # The compilers and the host tools depend only on these files.
       - id: key
         run: |
-          key=$(cat <(git -C work/openwrt rev-parse HEAD:tools HEAD:toolchain HEAD:include HEAD:scripts HEAD:rules.mk) \
+          key=$(cat <(git -C work/openwrt rev-parse HEAD:tools HEAD:toolchain HEAD:include HEAD:scripts HEAD:rules.mk \
+            HEAD:package/firmware/opennpu) \
             build/config build/build.sh | sha256sum | cut -c1-16)
           echo "toolchain=toolchain-$RUNNER_OS-$key" | tee -a "$GITHUB_OUTPUT"
 
@@ -93,7 +94,7 @@ jobs:
         with:
           path: |
             work/openwrt/staging_dir/host
-            work/openwrt/staging_dir/toolchain-arm*
+            work/openwrt/staging_dir/toolchain-*
           key: ${{ steps.key.outputs.toolchain }}
 
       - uses: actions/cache/restore@v6
@@ -119,7 +120,7 @@ jobs:
         with:
           path: |
             work/openwrt/staging_dir/host
-            work/openwrt/staging_dir/toolchain-arm*
+            work/openwrt/staging_dir/toolchain-*
           key: ${{ steps.key.outputs.toolchain }}
 
       - if: always() && steps.key.outcome == 'success'

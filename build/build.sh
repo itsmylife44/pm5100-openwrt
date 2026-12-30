@@ -3,7 +3,7 @@
 # Usage: build/build.sh VERSION WORK_DIR OUTPUT_DIR
 # WORK_DIR must contain the "linux" and "openwrt" checkouts (branch pm5100-t1).
 # USE_CCACHE=1 keeps compiled objects in openwrt/.ccache. TOOLCHAIN_READY=1 uses the
-# host tools and the compiler already in openwrt/staging_dir instead of building them.
+# host tools and the two compilers already in openwrt/staging_dir instead of building them.
 set -euo pipefail
 
 version=$1 work=$(realpath "$2") out=$(mkdir -p "$3" && realpath "$3")
@@ -35,7 +35,11 @@ fi
 if [ -n "${TOOLCHAIN_READY:-}" ]; then
 	ls staging_dir/host/bin/ccache staging_dir/toolchain-arm*/bin/*-gcc
 	sed -i 's# $(tool[a-z]*/stamp-compile)##g' Makefile
-	if grep -q ' $(tool[a-z]*/stamp-compile)' Makefile; then exit 1; fi
+	# the second compiler, for the firmware of the packet engine
+	sed -i '\#/package-toolchain/%/compile:#{s#: .*#:#;n;s#.*#\t@test -x $(TOPDIR)/staging_dir/toolchain-$*/bin/*-gcc#}' toolchain/Makefile
+	if grep ' $(tool[a-z]*/stamp-compile)' Makefile || ! grep -q '@test -x .*toolchain-' toolchain/Makefile; then
+		exit 1
+	fi
 fi
 grep -q '^CONFIG_PACKAGE_pm5100-support=y' .config
 make download -j8
