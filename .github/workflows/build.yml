@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the result as a pre-release
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -76,14 +81,55 @@ jobs:
           key: dl-${{ needs.check.outputs.openwrt }}
           restore-keys: dl-
 
+      # The compiler and the host tools depend only on these files.
+      - id: key
+        run: |
+          key=$(cat <(git -C work/openwrt rev-parse HEAD:tools HEAD:toolchain HEAD:include HEAD:scripts HEAD:rules.mk) \
+            build/config build/build.sh | sha256sum | cut -c1-16)
+          echo "toolchain=toolchain-$RUNNER_OS-$key" | tee -a "$GITHUB_OUTPUT"
+
+      - id: toolchain
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            work/openwrt/staging_dir/host
+            work/openwrt/staging_dir/toolchain-arm*
+          key: ${{ steps.key.outputs.toolchain }}
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: work/openwrt/.ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
       - name: Build
+        env:
+          USE_CCACHE: 1
+          CCACHE_MAXSIZE: 3G
+          TOOLCHAIN_READY: ${{ steps.toolchain.outputs.cache-hit == 'true' && '1' || '' }}
         run: |
           version="$(cat VERSION).$GITHUB_RUN_NUMBER"
           echo "RELEASE=$version" >> "$GITHUB_ENV"
           build/build.sh "$version" work out
+          CCACHE_DIR=work/openwrt/.ccache work/openwrt/staging_dir/host/bin/ccache -s
           df -h .
 
+      - if: steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            work/openwrt/staging_dir/host
+            work/openwrt/staging_dir/toolchain-arm*
+          key: ${{ steps.key.outputs.toolchain }}
+
+      - if: always() && steps.key.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: work/openwrt/.ccache
+          key: ccache-${{ github.run_id }}
+
       - name: Publish the pre-release
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

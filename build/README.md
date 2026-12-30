@@ -2,6 +2,8 @@
 
 GitHub builds the kernel and the image after every change here, and checks the two source forks every 6 hours. Each build becomes a pre-release.
 
+The compiler and the compiled objects are kept in the GitHub cache, so only the first build starts from nothing. When the files that define the compiler change, it is built again.
+
 ## Offer a build to users
 
 Install the pre-release on a PM5100 and use it for a few hours. If it works, edit the release on GitHub, clear **Set as a pre-release** and save. The update page then offers that same file. Nothing is built again.
