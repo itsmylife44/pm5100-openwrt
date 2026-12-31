@@ -31,7 +31,8 @@ The image, the installer ZIP and the checksums end up in `out`.
 | `build.sh` | Runs the whole build |
 | `config` | OpenWrt configuration |
 | `feeds.conf` | Package feeds, pinned to a commit |
-| `luci.patch` | Hides the LuCI warning about lost settings when they are being saved |
+| `luci.patch` | Changes to LuCI: theme, and the warning about lost settings hidden when they are being saved |
+| `check_luci_patch.sh` | Checks that the patch matches the pinned LuCI |
 | `make_image.py` | Writes the image in the format of the Zyxel bootloader |
 | `package.py` | Creates the installer ZIP and `latest.json` |
 | `firmware_branch.sh` | Updates the branch read by the update page |
