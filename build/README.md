@@ -1,6 +1,6 @@
 # Building the image
 
-GitHub builds the kernel and the image after every change here, and checks the two source forks every 6 hours. Each build becomes a pre-release.
+GitHub builds the kernel and the image after every change here, and checks the two source forks every 6 hours. Each build becomes a pre-release. Changes to documents alone don't start one.
 
 The compiler and the compiled objects are kept in the GitHub cache, so only the first build starts from nothing. When the files that define the compiler change, it is built again.
 

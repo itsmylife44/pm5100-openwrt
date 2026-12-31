@@ -5,7 +5,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths: ['build/**', 'installer/**', VERSION, .github/workflows/build.yml]
+    paths: ['build/**', 'installer/**', VERSION, .github/workflows/build.yml, '!**.md']
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
@@ -33,13 +33,21 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           tip() { git ls-remote --exit-code "https://github.com/$OWNER/$1.git" refs/heads/pm5100-t1 | cut -f1; }
           linux=$(tip airoha_kernel)
           openwrt=$(tip openwrt)
           last=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/firmware/last-build.json" || echo '{}')
+          # Succeeds unless only documents changed since the last build. When in doubt, build.
+          changed() {
+            [ "$2" != "$3" ] || return 1
+            [ "$(gh api "repos/$OWNER/$1/compare/$2...$3" --jq '.status == "ahead" and (.files | length) < 300 and
+              all(.files[] | .filename, (.previous_filename // empty); test("\\.md$|^LICENSE|^Documentation/|^\\.github/"))')" != true ]
+          }
           run=true
-          if [ "$EVENT" = schedule ] && [ "$(jq -r '"\(.linux) \(.openwrt)"' <<< "$last")" = "$linux $openwrt" ]; then
+          if [ "$EVENT" = schedule ] && ! changed airoha_kernel "$(jq -r .linux <<< "$last")" "$linux" &&
+            ! changed openwrt "$(jq -r .openwrt <<< "$last")" "$openwrt"; then
             run=false
           fi
           printf '%s\n' "run=$run" "linux=$linux" "openwrt=$openwrt" | tee -a "$GITHUB_OUTPUT"

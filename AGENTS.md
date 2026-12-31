@@ -21,7 +21,9 @@ Run the checks for what you changed. Do not push if one fails.
 | A `.js` page | Copy it to the device and open it, see below |
 | A `.json` file | `python3 -m json.tool FILE` |
 
-After a push, follow the build to the end. If it fails, read the log, find the cause and fix it before doing anything else. A successful build only means that the code compiles.
+Changes to `.md` files alone do not start a build, in any of the three repositories.
+
+After a push that starts a build, follow the build to the end. If it fails, read the log, find the cause and fix it before doing anything else. A successful build only means that the code compiles.
 
 ## Changing LuCI itself
 
