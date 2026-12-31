@@ -1,8 +1,6 @@
-diff --git a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut
-index e23892b..67c7579 100644
---- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut
-+++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut
-@@ -7,6 +7,7 @@
+--- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut	2026-12-31 18:16:56
++++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut	2026-12-31 18:20:56
+@@ -7,9 +7,11 @@
  
  {%
  	import { getuid, getspnam } from 'luci.core';
@@ -10,7 +8,54 @@ index e23892b..67c7579 100644
  
  	const boardinfo = ubus.call('system', 'board') ?? {};
  	const darkpref = (theme == 'bootstrap-dark' ? 'true' : (theme == 'bootstrap-light' ? 'false' : null));
-@@ -64,7 +65,7 @@
++	const pm5 = access('/www/luci-static/resources/pm5100/metro.css');
+ 
+ 	http.prepare_content('text/html; charset=UTF-8');
+ -%}
+@@ -33,6 +35,9 @@
+ 		<meta name="darkreader-lock">
+ 		<link rel="stylesheet" href="{{ media }}/cascade.css">
+ 		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{{ media }}/mobile.css" />
++		{% if (pm5): %}
++		<link rel="stylesheet" href="{{ resource }}/pm5100/metro.css">
++		{% endif %}
+ 		<link rel="icon" href="{{ media }}/logo_48.png" sizes="48x48">
+ 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
+ 		{% if (dispatched?.css): %}
+@@ -45,8 +50,23 @@
+ 		<script src="{{ resource }}/cbi.js"></script>
+ 	</head>
+ 
+-	<body class="lang_{{ dispatcher.lang }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}">
++	<body class="lang_{{ dispatcher.lang }}{{ pm5 ? ' pm5' : '' }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}">
+ 		{% if (!blank_page): %}
++		{% if (pm5): %}
++		<header class="pm5-header">
++			<button id="pm5-menu-btn" type="button" aria-label="Menu" aria-expanded="false">
++				<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
++			</button>
++			<a class="brand" href="/">{{ striptags(boardinfo.hostname ?? '?') }}</a>
++			<span class="pm5-pill">GPON ONT</span>
++			<div id="indicators" class="pull-right"></div>
++		</header>
++		<div class="pm5-shell">
++			<nav id="pm5-sidebar" aria-label="Main">
++				<ul class="nav" id="topmenu" style="display:none"></ul>
++			</nav>
++			<div id="maincontent" class="container">
++		{% else %}
+ 		<header>
+ 			<a class="brand" href="/">{{ striptags(boardinfo.hostname ?? '?') }}</a>
+ 			<ul class="nav" id="topmenu" style="display:none"></ul>
+@@ -54,6 +74,7 @@
+ 		</header>
+ 
+ 		<div id="maincontent" class="container">
++		{% endif %}
+ 			{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && join('-', ctx.request_path) != 'admin-system-admin'): %}
+ 				<div class="alert-message warning">
+ 					<h4>{{ _('No password set!') }}</h4>
+@@ -64,7 +85,7 @@
  				</div>
  			{% endif %}
  
@@ -19,3 +64,48 @@ index e23892b..67c7579 100644
  				<div class="alert-message warning">
  					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
  					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+--- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut	2026-12-31 18:18:42
++++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut	2026-12-31 18:24:04
+@@ -1,5 +1,9 @@
++{% import { access } from 'fs'; -%}
+ 		{% if (!blank_page): %}
+ 		</div>
++		{% if (access('/www/luci-static/resources/pm5100/metro.css')): %}
++		</div>
++		{% endif %}
+ 		<footer>
+ 			<span>
+ 				Powered by
+@@ -15,6 +19,32 @@
+ 			<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
+ 		</footer>
+ 		<script>L.require('menu-bootstrap')</script>
++		{% if (access('/www/luci-static/resources/pm5100/metro.css')): %}
++		<script>
++		(function(){
++			var btn=document.getElementById('pm5-menu-btn'),
++			    sb=document.getElementById('pm5-sidebar');
++			if(!btn||!sb)return;
++			/* menu-bootstrap marks no active item in the main menu */
++			new MutationObserver(function(){
++				var want='/'+L.env.dispatchpath.slice(0,3).join('/');
++				sb.querySelectorAll('li:not(.dropdown) > a').forEach(function(a){
++					if(a.getAttribute('href').endsWith(want))a.parentNode.classList.add('active');
++				});
++			}).observe(sb,{childList:true,subtree:true});
++			btn.addEventListener('click',function(){
++				var open=sb.classList.toggle('open');
++				btn.setAttribute('aria-expanded',open);
++			});
++			document.addEventListener('click',function(e){
++				if(!sb.contains(e.target)&&!btn.contains(e.target)){
++					sb.classList.remove('open');
++					btn.setAttribute('aria-expanded','false');
++				}
++			});
++		})();
++		</script>
+ 		{% endif %}
++		{% endif %}
+ 	</body>
+ </html>
