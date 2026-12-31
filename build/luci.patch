@@ -52,7 +52,7 @@
  
  		<div id="maincontent" class="container">
 +		{% endif %}
- 			{% if (getuid() == 0 && getspnam('root')?.pwdp === '' && join('-', ctx.request_path) != 'admin-system-admin'): %}
+ 			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
  				<div class="alert-message warning">
  					<h4>{{ _('No password set!') }}</h4>
 @@ -64,7 +85,7 @@
