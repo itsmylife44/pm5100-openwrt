@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-OpenWrt for the Zyxel PM5100-T1 / PMG5100-T1, a GPON ONT with an EN7523 chip. The code is in three repositories of `itsmylife44`:
+OpenWrt for the Zyxel PM5100-T1, a GPON ONT with an EN7523 chip. The code is in three repositories of `itsmylife44`:
 
 | Repository | Branch | Contents |
 |---|---|---|

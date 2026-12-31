@@ -1,4 +1,4 @@
-# OpenWrt for the Zyxel PM5100-T1 / PMG5100-T1
+# OpenWrt for the Zyxel PM5100-T1
 
 OpenWrt for this GPON ONT. You install it from a Windows, Mac or Linux computer over the network cable, without opening the case or using a serial adapter.
 
