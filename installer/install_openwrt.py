@@ -1,4 +1,4 @@
-"""Install OpenWrt on the Zyxel PM5100 / PMG5100-T1 over Ethernet, WITHOUT a UART.
+"""Install OpenWrt on the Zyxel PM5100-T1 over Ethernet, WITHOUT a UART.
 
 Windows:       double-click install.bat
 Mac and Linux: python3 install_openwrt.py
@@ -971,7 +971,7 @@ WHAT CHANGES ON THE COMPUTER (it is put back at the end)
 
 def steps(pkts):
     title("CHECK ONLY: INSTALLS NOTHING" if CHECK_ONLY else
-          "INSTALLING OPENWRT ON THE ZYXEL PM5100 / PMG5100-T1")
+          "INSTALLING OPENWRT ON THE ZYXEL PM5100-T1")
     say((INTRO_CHECK if CHECK_ONLY else INTRO) + "\n" + CHANGES)
     word = "CHECK" if CHECK_ONLY else "INSTALL"
     if ask("\nTo continue, type %s and press Enter: " % word).upper() != word:
