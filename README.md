@@ -52,7 +52,7 @@ The program puts the computer's network settings back at the end. If you close i
 
 You need the GPON serial number of your old ONT and, if you know them, its model, hardware version and software version. Use only the details of your own ONT, on your own line.
 
-1. In Network > Fiber, fill in the details and tick Enable the fiber.
+1. In Fiber settings, fill in the details and tick Enable the fiber.
 2. Press Save & Apply and wait 30 seconds.
 3. Unplug the fiber from the old ONT and leave it unplugged. Two ONTs with the same serial number interfere with each other.
 4. Plug the fiber into the PM5100 and connect its network port to the WAN port of the router. VLAN, PPPoE and DHCP stay on the router, as before.
@@ -69,11 +69,11 @@ The state should become O5. If it doesn't, or if there is no internet, and the o
 
 If you can't open the page through the router, connect a PC directly and give it a fixed IP such as `192.168.1.33`.
 
-If you enable the fiber while the ONT is on a LAN port, it starts only when you move the cable. Once the fiber is enabled, don't power the ONT on while it is connected to a LAN port. You can turn off the automatic address in Network > Fiber > Other details.
+If you enable the fiber while the ONT is on a LAN port, it starts only when you move the cable. Once the fiber is enabled, don't power the ONT on while it is connected to a LAN port. You can turn off the automatic address in Fiber settings, on the Other details tab.
 
 ## Charts and speed
 
-Status > Fiber shows traffic, signal and temperatures for the last 5 minutes, hour or day. A reboot clears the data. The CPU temperature is an estimate.
+The Fiber page shows traffic, signal and temperatures for the last 5 minutes, hour or day. A reboot clears the data. The CPU temperature is an estimate.
 
 <img src="docs/images/fiber-phone.png" width="240" alt="Fiber status page on a phone, in the dark theme">
 
@@ -86,9 +86,9 @@ Speed tests on a 2.5 Gbit/s FiberCop line:
 
 ## Update
 
-System > GitHub Update installs the latest release and keeps your settings. The PM5100 has no internet access of its own, so your browser downloads the file and copies it over. Keep the PC online and the page open. The connection drops for a few minutes.
+Update installs the latest release and keeps your settings. The PM5100 has no internet access of its own, so your browser downloads the file and copies it over. Keep the PC online and the page open. The connection drops for a few minutes.
 
-<img src="docs/images/update.png" width="100%" alt="GitHub Update page with the installed version, the latest version and the Check again button">
+<img src="docs/images/update.png" width="100%" alt="Update page with the installed version, the latest version and the Check again button">
 
 The page checks the SHA-256 of the copied file, and the PM5100 checks the format and model before writing. Only the OpenWrt slot is written.
 

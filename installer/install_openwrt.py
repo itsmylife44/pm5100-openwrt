@@ -952,7 +952,7 @@ BEFORE YOU START
 - The Zyxel SETTINGS (configuration, changed passwords) are erased.
 - Going back to the Zyxel firmware needs a UART for now.
 - After the installation the ONT does not connect to the fiber by itself: enter
-  the details of your old ONT in the web page, under Network -> Fiber.
+  the details of your old ONT in the web page, in Fiber settings.
 - If you forget the OpenWrt password or set a wrong IP, you need a UART for now."""
 
 INTRO_CHECK = """
@@ -1014,7 +1014,7 @@ def steps(pkts):
 
 4. Set a password now: System -> Administration. Write it down, because if you
    forget it you need a UART.
-5. Enter the details of your old ONT in Network -> Fiber. README.md explains how
+5. Enter the details of your old ONT in Fiber settings. README.md explains how
    to connect the fiber.
 """ % ("\n   Turn off the PC's Wi-Fi: your home network uses the same addresses." if same else "",
        ROUTER,

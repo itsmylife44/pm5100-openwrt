@@ -1,5 +1,29 @@
---- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut	2026-12-31 18:16:56
-+++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut	2026-12-31 18:20:56
+--- a/modules/luci-base/ucode/runtime.uc
++++ b/modules/luci-base/ucode/runtime.uc
+@@ -1,7 +1,7 @@
+ // Copyright 2022 Jo-Philipp Wich <jo@mein.io>
+ // Licensed to the public under the Apache License 2.0.
+ 
+-import { access, basename, stat } from 'fs';
++import { access, basename, readfile, stat } from 'fs';
+ import { cursor } from 'uci';
+ 
+ const template_directory = '/usr/share/ucode/luci/template';
+@@ -180,6 +180,12 @@
+ 	self.env.theme = basename(media);
+ 	self.env.resource = uci.get('luci', 'main', 'resourcebase');
+ 	self.env.pkgs_update_time = stat('/lib/apk/db/installed')?.mtime ?? stat('/usr/lib/opkg/status')?.mtime ?? 0;
++	// every file in a PM5100 image is dated 1970: put the release version in the
++	// ?v= of scripts and styles, so that browsers load the new ones after an update
++	let release;
++	try { release = json(readfile('/etc/pm5100-release'))?.version; } catch (e) {}
++	if (match(release, /^[0-9A-Za-z._-]+$/))
++		self.env.pkgs_update_time = release;
+ 	self.env.include = (...args) => self.render_any(...args);
+ 
+ 	return self;
+--- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut
++++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/header.ut
 @@ -7,9 +7,11 @@
  
  {%
@@ -8,22 +32,33 @@
  
  	const boardinfo = ubus.call('system', 'board') ?? {};
  	const darkpref = (theme == 'bootstrap-dark' ? 'true' : (theme == 'bootstrap-light' ? 'false' : null));
-+	const pm5 = access('/www/luci-static/resources/pm5100/metro.css');
++	const pm5 = access('/www/luci-static/resources/pm5100/theme.css') && access('/www/luci-static/resources/pm5100/menu.js');
  
  	http.prepare_content('text/html; charset=UTF-8');
  -%}
-@@ -33,6 +35,9 @@
+@@ -31,27 +33,45 @@
+ 		{% endif %}
+ 		<meta name="viewport" content="width=device-width, initial-scale=1">
  		<meta name="darkreader-lock">
- 		<link rel="stylesheet" href="{{ media }}/cascade.css">
- 		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{{ media }}/mobile.css" />
+-		<link rel="stylesheet" href="{{ media }}/cascade.css">
+-		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{{ media }}/mobile.css" />
++		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ pkgs_update_time }}">
++		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{{ media }}/mobile.css?v={{ pkgs_update_time }}" />
 +		{% if (pm5): %}
-+		<link rel="stylesheet" href="{{ resource }}/pm5100/metro.css">
++		<link rel="stylesheet" href="{{ resource }}/pm5100/theme.css?v={{ pkgs_update_time }}">
 +		{% endif %}
  		<link rel="icon" href="{{ media }}/logo_48.png" sizes="48x48">
  		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
  		{% if (dispatched?.css): %}
-@@ -45,8 +50,23 @@
- 		<script src="{{ resource }}/cbi.js"></script>
+-		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}">
++		<link rel="stylesheet" href="{{ resource }}/{{ dispatched.css }}?v={{ pkgs_update_time }}">
+ 		{% endif %}
+ 		{% if (css): %}
+ 		<style title="text/css">{{ css }}</style>
+ 		{% endif %}
+ 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+-		<script src="{{ resource }}/cbi.js"></script>
++		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time }}"></script>
  	</head>
  
 -	<body class="lang_{{ dispatcher.lang }}" data-page="{{ entityencode(join('-', length(ctx.request_path) ? ctx.request_path : ctx.path), true) }}">
@@ -31,31 +66,28 @@
  		{% if (!blank_page): %}
 +		{% if (pm5): %}
 +		<header class="pm5-header">
-+			<button id="pm5-menu-btn" type="button" aria-label="Menu" aria-expanded="false">
-+				<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
++			<a class="brand" href="/">PM5100</a>
++			<div id="indicators"></div>
++			<button id="pm5-menu-btn" class="btn" type="button" aria-expanded="false" aria-controls="pm5-sidebar">
++				<svg class="pm5-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
++				{{ _('Menu') }}
 +			</button>
-+			<a class="brand" href="/">{{ striptags(boardinfo.hostname ?? '?') }}</a>
-+			<span class="pm5-pill">GPON ONT</span>
-+			<div id="indicators" class="pull-right"></div>
 +		</header>
-+		<div class="pm5-shell">
-+			<nav id="pm5-sidebar" aria-label="Main">
-+				<ul class="nav" id="topmenu" style="display:none"></ul>
-+			</nav>
-+			<div id="maincontent" class="container">
++		<nav id="pm5-sidebar" aria-label="{{ _('Main') }}">
++			<a class="brand" href="/">PM5100<small>OpenWrt</small></a>
++			<ul class="nav" id="topmenu" style="display:none"></ul>
++		</nav>
 +		{% else %}
  		<header>
  			<a class="brand" href="/">{{ striptags(boardinfo.hostname ?? '?') }}</a>
  			<ul class="nav" id="topmenu" style="display:none"></ul>
-@@ -54,6 +74,7 @@
+ 			<div id="indicators" class="pull-right"></div>
  		</header>
++		{% endif %}
  
  		<div id="maincontent" class="container">
-+		{% endif %}
  			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
- 				<div class="alert-message warning">
- 					<h4>{{ _('No password set!') }}</h4>
-@@ -64,7 +85,7 @@
+@@ -64,7 +84,7 @@
  				</div>
  			{% endif %}
  
@@ -64,47 +96,19 @@
  				<div class="alert-message warning">
  					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
  					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
---- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut	2026-12-31 18:18:42
-+++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut	2026-12-31 18:24:04
-@@ -1,5 +1,9 @@
+--- a/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut
++++ b/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut
+@@ -1,3 +1,4 @@
 +{% import { access } from 'fs'; -%}
  		{% if (!blank_page): %}
  		</div>
-+		{% if (access('/www/luci-static/resources/pm5100/metro.css')): %}
-+		</div>
-+		{% endif %}
  		<footer>
- 			<span>
- 				Powered by
-@@ -15,6 +19,32 @@
+@@ -15,6 +16,9 @@
  			<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
  		</footer>
  		<script>L.require('menu-bootstrap')</script>
-+		{% if (access('/www/luci-static/resources/pm5100/metro.css')): %}
-+		<script>
-+		(function(){
-+			var btn=document.getElementById('pm5-menu-btn'),
-+			    sb=document.getElementById('pm5-sidebar');
-+			if(!btn||!sb)return;
-+			/* menu-bootstrap marks no active item in the main menu */
-+			new MutationObserver(function(){
-+				var want='/'+L.env.dispatchpath.slice(0,3).join('/');
-+				sb.querySelectorAll('li:not(.dropdown) > a').forEach(function(a){
-+					if(a.getAttribute('href').endsWith(want))a.parentNode.classList.add('active');
-+				});
-+			}).observe(sb,{childList:true,subtree:true});
-+			btn.addEventListener('click',function(){
-+				var open=sb.classList.toggle('open');
-+				btn.setAttribute('aria-expanded',open);
-+			});
-+			document.addEventListener('click',function(e){
-+				if(!sb.contains(e.target)&&!btn.contains(e.target)){
-+					sb.classList.remove('open');
-+					btn.setAttribute('aria-expanded','false');
-+				}
-+			});
-+		})();
-+		</script>
++		{% if (access('/www/luci-static/resources/pm5100/theme.css') && access('/www/luci-static/resources/pm5100/menu.js')): %}
++		<script>L.require('pm5100.menu')</script>
  		{% endif %}
 +		{% endif %}
  	</body>

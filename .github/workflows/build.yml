@@ -150,7 +150,7 @@ jobs:
           Linux $kernel for the Zyxel PM5100-T1.
 
           - First installation: download \`pm5100-openwrt-$RELEASE.zip\`, extract it and follow the [guide](https://github.com/$GITHUB_REPOSITORY#install).
-          - OpenWrt already on the PM5100: upload \`pm5100-openwrt-zyxel.bin\` in System > Backup / Flash Firmware. Full releases can also be installed from System > GitHub Update.
+          - OpenWrt already on the PM5100: upload \`pm5100-openwrt-zyxel.bin\` in System > Backup / Flash Firmware. Full releases can also be installed from Update.
 
           Builds marked as pre-release are made automatically and nobody has tried them on a device yet.
 

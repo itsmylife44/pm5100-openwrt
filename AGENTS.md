@@ -40,7 +40,8 @@ Keep the `pm5100-config.on` condition in `header.ut`: the build stops without it
 
 - The `Makefile` of `pm5100-support` shows where each file goes on the device. A new file needs a line there.
 - `pm5100-ui.js` is installed as `/www/luci-static/resources/pm5100/ui.js`.
-- `fiber.js`, `fiber-status.js`, `update.js` and `05_pm5100.js` use the functions of `pm5100-ui.js`. If you rename one, change all of them.
+- `fiber.js`, `fiber-status.js`, `05_pm5100.js` and `menu.js` use the functions of `pm5100-ui.js`. If you rename one, change all of them.
+- `theme.css` is the look of all LuCI pages and `menu.js` builds the sidebar. `header.ut` and `footer.ut` in `build/luci.patch` load them.
 - Pages must work on phones and in the light and dark themes, and must not load anything from the internet.
 - To try a page, copy it with `scp -O FILE root@192.168.1.1:PATH` and open it in a private window. A reboot brings the original back. Ask the owner before copying.
 
