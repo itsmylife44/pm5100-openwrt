@@ -37,6 +37,7 @@ def main():
         IMAGE: image,
         "install_openwrt.py": installer.encode("utf-8"),
         "README.md": read(ROOT, "README.md"),
+        "README.it.md": read(ROOT, "README.it.md"),
         "LICENSE": read(ROOT, "LICENSE"),
     }
     for bat in ("install.bat", "check.bat"):
